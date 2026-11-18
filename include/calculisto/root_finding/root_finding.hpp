@@ -1718,7 +1718,7 @@ newton (
         }
         past = current;
             const auto
-        delta = jacobian.fullPivLu ().solve(b);
+        delta = jacobian.fullPivLu ().solve(b).eval ();
         for (std::size_t i = 0; i < Size; ++i)
         {
             current[i].value += delta[i];
@@ -1848,7 +1848,7 @@ newton (
         }
         past = current;
             const auto
-        delta = j.colPivHouseholderQr().solve(-f);
+        delta = j.colPivHouseholderQr().solve(-f).eval ();
         current += delta;
         if constexpr (need_info_convergence)
         {
