@@ -1,0 +1,10 @@
+-std=c++20
+-Iinclude
+-Igit_submodules/calculisto/auto_diff/include
+-Igit_submodules/calculisto/array/include
+-Wall
+-Wextra
+-Wpedantic
+-Wconversion
+-Wshadow
+-Werror

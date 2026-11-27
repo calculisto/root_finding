@@ -4,16 +4,25 @@ the Newton's method or the Zhang's (a modified Brent's) method
 (https://iem.com/wp-content/uploads/2018/03/IJEA-33.pdf).
 
 ## Dependencies
-To run the tests:
-- A C++20 capable compiler,
-- [GNU Make](https://www.gnu.org/software/make),
-- the [doctest/doctest](https://github.com/doctest/doctest) library.
+- A C++20 compiler.
+- [CMake](https://cmake.org) 3.25 or later, to run the tests.
+- To run the tests, the [doctest](https://github.com/doctest/doctest) library,
+  version 2.5 or later. If it isn't installed, CMake downloads it.
 
 ## Installation
 This is a headers-only library. Just put it where your compiler can find it.
 
 ## Tests
-To run the tests, execute `make check` in the root directory of the project.
+To configure, build and run the tests with the default compiler, execute
+```
+cmake --workflow --preset dev
+```
+in the root directory of the project. The tests are compiled with warnings as
+errors, and run with the address sanitizer and, except with MSVC and clang-cl,
+the undefined behavior sanitizer.
+
+Other presets select a compiler: `gcc`, `clang`, `clang-libcxx`, and on
+Windows `msvc` and `clang-cl`. `cmake --list-presets=workflow` lists them.
 
 ## License
 SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
