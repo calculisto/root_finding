@@ -1,21 +1,46 @@
 #include <doctest/doctest.h>
-#include <fmt/ranges.h>
 #include "../include/calculisto/root_finding/root_finding.hpp"
     using namespace calculisto::root_finding;
 #include <cmath>
+#include <format>
+#include <string>
+#include <string_view>
     using std::cos, std::sin, std::pow;
 
     namespace
 doctest
 {
+    // Ranges are shown as [a, b, ...], recursively.
     template <std::ranges::range Range>
+    requires (not std::convertible_to <Range const&, std::string_view>)
     struct
 StringMaker <Range>
 {
         static String
-    convert(Range const& r)
+    convert (Range const& r)
     {
-        return fmt::format ("{}", r).c_str ();
+            auto
+        result = std::string { "[" };
+        for (auto const& element: r)
+        {
+            if (result.size () > 1)
+            {
+                result += ", ";
+            }
+                using
+            element_type = std::remove_cvref_t <decltype (element)>;
+            if constexpr (std::ranges::range <element_type>)
+            {
+                result += StringMaker <element_type>::convert (element).c_str ();
+            }
+            else
+            {
+                result += std::format ("{}", element);
+            }
+        }
+        result += "]";
+        // String copies the characters.
+        return String { result.c_str () };
     }
 };
 }
@@ -381,14 +406,14 @@ TEST_CASE("Bracket minimum")
         CHECK(info.convergence.size () > 1);
         for (auto&& [ a, b, c ]: info.convergence)
         {
-            MESSAGE (fmt::format (
+            MESSAGE (std::format (
                   "[{}, {}], [{}, {}], [{}, {}]"
                 , a.first, a.second
                 , b.first, b.second
                 , c.first, c.second
             ));
         }
-        MESSAGE(fmt::format(
+        MESSAGE(std::format(
               "Result: [{}, {}], [{}, {}]"
             , std::get <0> (result)
             , std::get <2> (result)
@@ -455,7 +480,7 @@ TEST_CASE("Golden section")
         MESSAGE("Bracket minimum convergence:");
         for (auto&& [ a, c, b ]: info.bracket_minimum_info.convergence)
         {
-            MESSAGE (fmt::format (
+            MESSAGE (std::format (
                   "  [{}, {}], [{}, {}], [{}, {}]"
                 , a.first, a.second
                 , c.first, c.second
@@ -465,7 +490,7 @@ TEST_CASE("Golden section")
         MESSAGE("Golden section convergence:");
         for (auto&& [ a, c, d, b ]: info.convergence)
         {
-            MESSAGE (fmt::format (
+            MESSAGE (std::format (
                   "  [{}, {}], [{}, {}], [{}, {}], [{}, {}]"
                   , a.first, a.second
                   , c.first, c.second
@@ -515,7 +540,7 @@ TEST_CASE("Powel")
             MESSAGE("Bracket minimum convergence:");
             for (auto&& [a, b, c]: line_search.bracket_minimum_info.convergence)
             {
-                MESSAGE (fmt::format (
+                MESSAGE (std::format (
                       "  [{}, {}], [{}, {}], [{}, {}]"
                     , a.first, a.second
                     , b.first, b.second
@@ -525,7 +550,7 @@ TEST_CASE("Powel")
             MESSAGE("Golden section search convergence:");
             for (auto&& [a, b, c, d]: line_search.convergence)
             {
-                MESSAGE (fmt::format (
+                MESSAGE (std::format (
                       "  [{}, {}], [{}, {}], [{}, {}], [{}, {}]"
                       , a.first, a.second
                       , c.first, c.second
