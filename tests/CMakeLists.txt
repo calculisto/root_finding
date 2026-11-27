@@ -37,6 +37,11 @@ target_compile_options (tests PRIVATE
     "$<${msvc}:/fsanitize=address>"
     "$<${clang_cl}:/W4;/WX;-Wpedantic;-Wconversion;-Wshadow;/utf-8>"
     "$<${clang_cl}:/fsanitize=address>"
+    # With clang-cl, the address sanitizer's instrumentation of the use after
+    # return crashes a function whose catch handler is left by an exception
+    # (newton rethrows the exceptions of the user's function), see
+    # https://github.com/llvm/llvm-project/issues/215376 (clang 22 and 23).
+    "$<${clang_cl}:-fsanitize-address-use-after-return=never>"
 )
 target_link_options (tests PRIVATE
     "$<${gnu}:-fsanitize=address,undefined>"
