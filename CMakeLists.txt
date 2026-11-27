@@ -20,12 +20,18 @@ target_include_directories (calculisto_root_finding INTERFACE
 )
 target_compile_features (calculisto_root_finding INTERFACE cxx_std_20)
 
-# Temporary: the old auto_diff, and the array it uses, from the git
-# submodules, until root_finding uses automatic_differentiation.
-set (submodules "${CMAKE_CURRENT_SOURCE_DIR}/git_submodules/calculisto")
-target_include_directories (calculisto_root_finding INTERFACE
-    $<BUILD_INTERFACE:${submodules}/auto_diff/include>
-    $<BUILD_INTERFACE:${submodules}/array/include>
+# automatic_differentiation: the installed one if its version is compatible,
+# otherwise downloaded.
+include (FetchContent)
+FetchContent_Declare (calculisto_automatic_differentiation
+    GIT_REPOSITORY https://github.com/calculisto/automatic_differentiation.git
+    GIT_TAG        0.1.0
+    GIT_SHALLOW    TRUE
+    FIND_PACKAGE_ARGS 0.1
+)
+FetchContent_MakeAvailable (calculisto_automatic_differentiation)
+target_link_libraries (calculisto_root_finding INTERFACE
+    calculisto::automatic_differentiation
 )
 
 # The tests, only when this is the main project.

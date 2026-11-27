@@ -13,9 +13,8 @@
 #include <limits>
 #include <concepts>
 #include <cstddef>
-// For automatic differenciation
-#include <calculisto/auto_diff/dual.hpp>
-    using calculisto::auto_diff::dual_t;
+// For automatic differentiation
+#include <calculisto/automatic_differentiation/automatic_differentiation.hpp>
 
     namespace
 calculisto::root_finding
@@ -380,7 +379,8 @@ newton (
         , class Derivative = Function
     >
     requires
-           std::invocable <Function, Value>
+           automatic_differentiation::dual_value_type <Value>
+        && std::invocable <Function, Value>
         && requires (Value& v) { v -= v / v; }
     auto
 newton (
@@ -412,12 +412,15 @@ newton (
     > {};
 
         using
-    dual_type = dual_t <1, Value>;
+    dual_type = automatic_differentiation::dual_t <1, Value>;
 
         auto 
     past = dual_type {};
         auto
-    current = dual_type { initial_guess, 0 };
+    current = automatic_differentiation::independent_variable <1, Value> (
+          initial_guess
+        , 0
+    );
     for (int i = 0; i < options.max_iter; ++i)
     {
             auto
@@ -1514,7 +1517,9 @@ detail
     // The values of an array of duals.
         template <class Value, std::size_t Size, std::size_t N>
         std::array <Value, Size>
-    values (std::array <dual_t <N, Value>, Size> const& x)
+    values (
+        std::array <automatic_differentiation::dual_t <N, Value>, Size> const& x
+    )
     {
             auto
         r = std::array <Value, Size> {};
@@ -1664,13 +1669,17 @@ multidimensional_newton_options_t
         , info_tag_t InfoTag = info::tag::none
     >
     requires
-        std::convertible_to <
+           automatic_differentiation::dual_value_type <Value>
+        && std::convertible_to <
               std::invoke_result_t <
                   Function
-                , std::array <dual_t <Size, Value>, Size> const&
+                , std::array <
+                      automatic_differentiation::dual_t <Size, Value>
+                    , Size
+                  > const&
               >
-            , std::array <dual_t <Size, Value>, Size>
-        >
+            , std::array <automatic_differentiation::dual_t <Size, Value>, Size>
+           >
     auto
 newton (
       Function&& function
@@ -1687,7 +1696,7 @@ newton (
     need_info = need_info_iterations || need_info_convergence;
 
         using
-    dual_type = dual_t <Size, Value>;
+    dual_type = automatic_differentiation::dual_t <Size, Value>;
         using
     vector_type = std::array <Value, Size>;
         using
@@ -1710,7 +1719,10 @@ newton (
 
     for (std::size_t i = 0; i < Size; ++i)
     {
-        current[i] = dual_type { initial_guess[i], i };
+        current[i] = automatic_differentiation::independent_variable <
+              Size
+            , Value
+        > (initial_guess[i], i);
     }
         auto
     jacobian = matrix_type {};

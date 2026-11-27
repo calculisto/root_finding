@@ -5,6 +5,8 @@ the Newton's method or the Zhang's (a modified Brent's) method
 
 ## Dependencies
 - A C++20 compiler.
+- The [automatic_differentiation][ad] library,
+  version 0.1. With CMake, if it isn't installed, CMake downloads it.
 - [CMake](https://cmake.org) 3.25 or later, to run the tests.
 - To run the tests, the [doctest](https://github.com/doctest/doctest) library,
   version 2.5 or later. If it isn't installed, CMake downloads it.
@@ -38,3 +40,5 @@ the french Geological Survey (https://www.brgm.fr).
 [![logo CNRS](https://calcul-isto.cnrs-orleans.fr/logos/cnrs-128.png)](https://www.cnrs.fr) &emsp;
 [![logo UO](https://calcul-isto.cnrs-orleans.fr/logos/uo-128.png)](https://www.univ-orleans.fr) &emsp;
 [![logo BRGM](https://calcul-isto.cnrs-orleans.fr/logos/brgm-256.png)](https://www.brgm.fr)
+
+[ad]: https://github.com/calculisto/automatic_differentiation

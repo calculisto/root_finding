@@ -174,6 +174,37 @@ TEST_CASE("Newton")
     }
 }
 // -----------------------------------------------------------------------------
+// There are no duals of integers: an integer initial guess is rejected by the
+// constraints of the Newton methods with automatic differentiation.
+    template <class Value>
+    concept
+newton_with_automatic_differentiation_accepts = requires (Value x)
+{
+    newton ([] (auto y) { return y * y - 2; }, x);
+};
+static_assert (newton_with_automatic_differentiation_accepts <double>);
+static_assert (not newton_with_automatic_differentiation_accepts <int>);
+
+    template <class Value>
+    concept
+multidimensional_newton_with_automatic_differentiation_accepts = requires (
+    std::array <Value, 2> x
+){
+    newton (
+          [] <class T> (std::array <T, 2> const& y)
+          {
+            return std::array <T, 2> { y[0] - y[1], y[0] * y[1] - 2 };
+          }
+        , x
+    );
+};
+static_assert (
+    multidimensional_newton_with_automatic_differentiation_accepts <double>
+);
+static_assert (
+    not multidimensional_newton_with_automatic_differentiation_accepts <int>
+);
+
 TEST_CASE("Newton with automatic differenciation")
 {
     SUBCASE("newton")

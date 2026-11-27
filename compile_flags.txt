@@ -1,7 +1,6 @@
 -std=c++20
 -Iinclude
--Igit_submodules/calculisto/auto_diff/include
--Igit_submodules/calculisto/array/include
+-Ibuild/dev/_deps/calculisto_automatic_differentiation-src/include
 -Wall
 -Wextra
 -Wpedantic
