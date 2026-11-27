@@ -10,11 +10,12 @@
 #include <ranges>
 #include <valarray>
 #include <functional>
+#include <limits>
+#include <concepts>
+#include <cstddef>
 // For automatic differenciation
 #include <calculisto/auto_diff/dual.hpp>
     using calculisto::auto_diff::dual_t;
-// For multidimensions
-#include <eigen3/Eigen/Dense>
 
     namespace
 calculisto::root_finding
@@ -245,6 +246,13 @@ info::data
     requires
            std::invocable <Function, Value>
         && std::invocable <Derivative, Value>
+        && requires (
+              Value& v
+            , FunctionResult const& f
+            , DerivativeResult const& df
+           ){
+            v -= f / df;
+           }
     auto
 newton (
       Function&&       function
@@ -371,7 +379,9 @@ newton (
         , class DerivativeResult = FunctionResult
         , class Derivative = Function
     >
-    requires std::invocable <Function, Value>
+    requires
+           std::invocable <Function, Value>
+        && requires (Value& v) { v -= v / v; }
     auto
 newton (
       Function&&       function
@@ -1482,79 +1492,95 @@ powell (
 }
 
 //------------------------------------------------------------------------------
-// Multidimensional Newton method with automatic differentiation
+// Multidimensional Newton methods: the unknowns and the values of the function
+// are in a std::array <Value, Size>, the Jacobian matrix in a
+// std::array <std::array <Value, Size>, Size> (row i, column k: j[i][k]).
     struct
 MultidimensionalNewtonTag
 {};
 
-    namespace
-detail
-{
-    template <class T, class U>
-    struct
-same_container_as;
-
-    template <class T, class U>
-    struct
-same_container_as <std::vector <T>, U>
-{
-        using
-    type = std::vector <U>;
-};
-    template <class T, std::size_t N, class U>
-    struct
-same_container_as <std::array <T, N>, U>
-{
-        using
-    type = std::array <U, N>;
-};
-    template <class T, std::size_t N, class U>
-    struct
-same_container_as <T[N], U>
-{
-        using
-    type = U[N];
-};
-    template <class T, int Rows, int Cols, class U>
-    struct
-same_container_as <Eigen::Matrix <T, Rows, Cols>, U>
-{
-        using
-    type = Eigen::Matrix <U, Rows, Cols>;
-};
-} // namespace detail
-
-    template <class T, class U>
+    template <class Value, std::size_t Size>
     using
-same_container_as_t = detail::same_container_as <std::remove_cvref_t <T>, U>::type;
-
-    namespace
-detail::tests
-{
-    static_assert (std::same_as <same_container_as_t <std::vector <double>, int>, std::vector <int>>);
-    static_assert (std::same_as <same_container_as_t <std::array <double, 3>, int>, std::array <int, 3>>);
-    static_assert (std::same_as <same_container_as_t <double[3], int>, int[3]>);
-    static_assert (std::same_as <same_container_as_t <Eigen::Matrix <double, 3, 3>, int>, Eigen::Matrix <int, 3, 3>>);
-} // namespace detail::tests
+jacobian_t = std::array <std::array <Value, Size>, Size>;
 
     namespace
 detail
 {
-        template <
-              std::ranges::random_access_range Range
-            , class DualValue = std::ranges::range_value_t <Range>
-            , class Value = DualValue::value_type
-        >
-        auto
-    values (Range const& x)
+    // The values of an array of duals.
+        template <class Value, std::size_t Size, std::size_t N>
+        std::array <Value, Size>
+    values (std::array <dual_t <N, Value>, Size> const& x)
     {
             auto
-        r = same_container_as_t <Range, Value> {};
-        for (auto const& [index, dual]: std::views::enumerate (x))
+        r = std::array <Value, Size> {};
+        for (std::size_t i = 0; i < Size; ++i)
         {
-            r[index] = dual.value;
+            r[i] = x[i].value;
         }
         return r;
+    }
+
+        template <class Value, std::size_t Size>
+        Value
+    euclidean_norm (std::array <Value, Size> const& x)
+    {
+            using std::sqrt;
+            auto
+        sum = Value {};
+        for (auto const& v: x)
+        {
+            sum += v * v;
+        }
+        return sqrt (sum);
+    }
+
+    // Solves a x = b by Gaussian elimination with partial pivoting: b becomes
+    // x. Returns false, with a and b in an unspecified state, if a is
+    // singular (a pivot is zero).
+        template <class Value, std::size_t Size>
+        bool
+    solve_linear_system (
+          jacobian_t <Value, Size>& a
+        , std::array <Value, Size>& b
+    ){
+            using std::abs;
+        for (std::size_t k = 0; k < Size; ++k)
+        {
+                auto
+            pivot = k;
+            for (std::size_t i = k + 1; i < Size; ++i)
+            {
+                if (abs (a[i][k]) > abs (a[pivot][k]))
+                {
+                    pivot = i;
+                }
+            }
+            if (a[pivot][k] == 0)
+            {
+                return false;
+            }
+            std::swap (a[k], a[pivot]);
+            std::swap (b[k], b[pivot]);
+            for (std::size_t i = k + 1; i < Size; ++i)
+            {
+                    auto const
+                factor = a[i][k] / a[k][k];
+                for (std::size_t j = k; j < Size; ++j)
+                {
+                    a[i][j] -= factor * a[k][j];
+                }
+                b[i] -= factor * b[k];
+            }
+        }
+        for (std::size_t k = Size; k-- > 0;)
+        {
+            for (std::size_t j = k + 1; j < Size; ++j)
+            {
+                b[k] -= a[k][j] * b[j];
+            }
+            b[k] /= a[k][k];
+        }
+        return true;
     }
 } // namespace detail
 
@@ -1589,65 +1615,65 @@ info::data
     template <std::size_t Size, class Value>
     bool
 default_multidimensional_newton_convergence_test (
-      Eigen::Matrix <Value, Size, 1> const& current
-    , Eigen::Matrix <Value, Size, 1> const& past
-    , Eigen::Matrix <Value, Size, 1> const& result
+      std::array <Value, Size> const& current
+    , std::array <Value, Size> const& past
+    , std::array <Value, Size> const& result
 ){
+        auto
+    difference = std::array <Value, Size> {};
+        auto
+    result_squared_norm = Value {};
+    for (std::size_t i = 0; i < Size; ++i)
+    {
+        difference[i] = past[i] - current[i];
+        result_squared_norm += result[i] * result[i];
+    }
     return
-            (past - current).norm () / current.norm ()
+            detail::euclidean_norm (difference)
+            / detail::euclidean_norm (current)
             <
             std::numeric_limits <Value>::epsilon ()
-        || result.squaredNorm () == 0
+        || result_squared_norm == 0
     ;
 };
-    template <
-          std::size_t Size
-        , class Range
-        , class FunctionResult
-        , class Value = std::ranges::range_value_t <Range>
-    >
+    template <std::size_t Size, class Value>
     struct
 multidimensional_newton_options_t
 {
         int
     max_iter = 100;
         std::function <bool (
-          Range const&
-        , Range const&
-        , FunctionResult const&
+          std::array <Value, Size> const&
+        , std::array <Value, Size> const&
+        , std::array <Value, Size> const&
     )>
     converged = &default_multidimensional_newton_convergence_test <Size, Value>;
 };
 
+//------------------------------------------------------------------------------
+// Multidimensional Newton method with automatic differentiation
     template <
           std::size_t Size
         , class Function
-        , std::ranges::random_access_range Range
+        , class Value
         , info_tag_t InfoTag = info::tag::none
-        , class FunctionResult = std::invoke_result_t <Function, Range>
-        , class Value = std::ranges::range_value_t <Range>
     >
-    requires (
-           std::invocable <Function, Range>
-        && Size < std::numeric_limits <int>::max ()
-    )
+    requires
+        std::convertible_to <
+              std::invoke_result_t <
+                  Function
+                , std::array <dual_t <Size, Value>, Size> const&
+              >
+            , std::array <dual_t <Size, Value>, Size>
+        >
     auto
 newton (
       Function&& function
-    , Range&&    initial_guess
-    , multidimensional_newton_options_t <
-          Size
-        , std::remove_cvref_t <Range>
-        , FunctionResult
-      > const& options = {}
+    , std::array <Value, Size> const& initial_guess
+    , multidimensional_newton_options_t <Size, Value> const& options = {}
     ,   [[maybe_unused]]
       info_t <InfoTag> info = info::none
 ){
-    if (std::ranges::size (initial_guess) != Size)
-    {
-        // FIXME: throw something
-    }
-
         constexpr static auto
     need_info_iterations = InfoTag == info::tag::iterations;
         constexpr static auto
@@ -1655,36 +1681,38 @@ newton (
         constexpr static auto
     need_info = need_info_iterations || need_info_convergence;
 
+        using
+    dual_type = dual_t <Size, Value>;
+        using
+    vector_type = std::array <Value, Size>;
+        using
+    matrix_type = jacobian_t <Value, Size>;
+
         [[maybe_unused]]
         auto
     info_data = info::data::select_t <
           MultidimensionalNewtonTag
         , InfoTag
-        , std::remove_cvref_t <Range>
-        , Eigen::Matrix <Value, Size, Size>
-        , std::remove_cvref_t <Range>
+        , vector_type
+        , matrix_type
+        , vector_type
     > {};
 
-        using
-    dual_type = dual_t <Size, Value>;
-        using
-    container_of_dual = same_container_as_t <Range, dual_type>;
-
         auto
-    past = container_of_dual {};
+    past = std::array <dual_type, Size> {};
         auto
-    current = container_of_dual {};
+    current = std::array <dual_type, Size> {};
 
     for (std::size_t i = 0; i < Size; ++i)
     {
         current[i] = dual_type { initial_guess[i], i };
     }
         auto
-    jacobian = Eigen::Matrix <Value, Size, Size> {};
+    jacobian = matrix_type {};
         auto
-    b = Eigen::Matrix <Value, Size, 1> {};
+    delta = vector_type {};
         auto
-    f_df = container_of_dual {};
+    f_df = std::array <dual_type, Size> {};
     for (int iter = 0; iter < options.max_iter; ++iter)
     {
         try
@@ -1706,10 +1734,10 @@ newton (
         }
         for (std::size_t i = 0; i < Size; ++i)
         {
-            b[i] = -f_df[i].value;
+            delta[i] = -f_df[i].value;
             for (std::size_t j = 0; j < Size; ++j)
             {
-                jacobian(i, j) = f_df[i].differentials[j];
+                jacobian[i][j] = f_df[i].differentials[j];
             }
         }
         if constexpr (need_info_convergence)
@@ -1717,8 +1745,19 @@ newton (
             info_data.convergence.push_back ({ detail::values (current), detail::values (f_df), jacobian});
         }
         past = current;
-            const auto
-        delta = jacobian.fullPivLu ().solve(b).eval ();
+        if (not detail::solve_linear_system (jacobian, delta))
+        {
+            if constexpr (need_info)
+            {
+                info_data.converged = false;
+                info_data.zero_derivative = true;
+                return std::pair { detail::values (current), info_data };
+            }
+            else
+            {
+                throw newton_zero_derivative_e {};
+            }
+        }
         for (std::size_t i = 0; i < Size; ++i)
         {
             current[i].value += delta[i];
@@ -1759,27 +1798,25 @@ newton (
           std::size_t Size
         , class Function
         , class Jacobian
-        , std::ranges::random_access_range Range
+        , class Value
         , info_tag_t InfoTag = info::tag::none
-        , class FunctionResult = std::invoke_result_t <Function, Range>
-        , class JacobianResult = std::invoke_result_t <Jacobian, Range>
-        , class Value = std::ranges::range_value_t <Range>
     >
     requires (
-           std::invocable <Function, Range>
-        && std::invocable <Jacobian, Range>
-        && Size < std::numeric_limits <int>::max ()
+           std::convertible_to <
+              std::invoke_result_t <Function, std::array <Value, Size> const&>
+            , std::array <Value, Size>
+           >
+        && std::convertible_to <
+              std::invoke_result_t <Jacobian, std::array <Value, Size> const&>
+            , jacobian_t <Value, Size>
+           >
     )
     auto
 newton (
       Function&& function
     , Jacobian&& jacobian
-    , Range&&    initial_guess
-    , multidimensional_newton_options_t <
-          Size
-        , std::remove_cvref_t <Range>
-        , FunctionResult
-      > const& options = {}
+    , std::array <Value, Size> const& initial_guess
+    , multidimensional_newton_options_t <Size, Value> const& options = {}
     ,   [[maybe_unused]]
       info_t <InfoTag> info = info::none
 ){
@@ -1790,26 +1827,29 @@ newton (
         constexpr static auto
     need_info = need_info_iterations || need_info_convergence;
 
+        using
+    vector_type = std::array <Value, Size>;
+        using
+    matrix_type = jacobian_t <Value, Size>;
+
         [[maybe_unused]]
         auto
     info_data = info::data::select_t <
           NewtonTag
         , InfoTag
-        , FunctionResult
-        , JacobianResult
-        , Range
+        , vector_type
+        , matrix_type
+        , vector_type
     > {};
 
-        using 
-    Vector = Eigen::Matrix <Value, Size, 1>;
-        Vector
+        vector_type
     past;
-        Vector
+        vector_type
     current = initial_guess;
     for (int i = 0; i < options.max_iter; ++i)
     {
             auto
-        f = Vector {};
+        f = vector_type {};
         try
         {
             f = std::forward <Function> (function) (current);
@@ -1828,7 +1868,7 @@ newton (
             }
         }
             auto
-        j = JacobianResult {};
+        j = matrix_type {};
         try
         {
             j = std::forward <Jacobian> (jacobian) (current);
@@ -1847,9 +1887,31 @@ newton (
             }
         }
         past = current;
-            const auto
-        delta = j.colPivHouseholderQr().solve(-f).eval ();
-        current += delta;
+            auto
+        delta = vector_type {};
+        for (std::size_t k = 0; k < Size; ++k)
+        {
+            delta[k] = -f[k];
+        }
+            auto
+        lu = j;
+        if (not detail::solve_linear_system (lu, delta))
+        {
+            if constexpr (need_info)
+            {
+                info_data.converged = false;
+                info_data.zero_derivative = true;
+                return std::pair { current, info_data };
+            }
+            else
+            {
+                throw newton_zero_derivative_e {};
+            }
+        }
+        for (std::size_t k = 0; k < Size; ++k)
+        {
+            current[k] += delta[k];
+        }
         if constexpr (need_info_convergence)
         {
             info_data.convergence.push_back ({current, f, j});

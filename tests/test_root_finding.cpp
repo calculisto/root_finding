@@ -537,49 +537,49 @@ TEST_CASE("Powel")
 TEST_CASE("Multidimensional Newton with automatic differenciation")
 {
         auto
-    mf = [] <class T> (Eigen::Matrix <T, 2, 1> const& x)
+    mf = [] <class T> (std::array <T, 2> const& x)
     {
             auto
-        r = Eigen::Matrix <T, 2, 1> {};
+        r = std::array <T, 2> {};
             const auto&
-        b = x (0);
+        b = x[0];
             const auto&
-        h = x (1);
-        r(0) = 2272000 / h / b + 2 * b + 5 + (h + b + 10) * (-2272000 / h / b / b + 2);
-        r(1) = 2272000 / h / b + 2 * b + 5 - (h + b + 10) * (2272000 / h / h / b);
+        h = x[1];
+        r[0] = 2272000 / h / b + 2 * b + 5 + (h + b + 10) * (-2272000 / h / b / b + 2);
+        r[1] = 2272000 / h / b + 2 * b + 5 - (h + b + 10) * (2272000 / h / h / b);
         return r;
     };
         auto
-    mg = [] <class T> (Eigen::Matrix <T, 2, 1> const& x)
+    mg = [] <class T> (std::array <T, 2> const& x)
     {
             auto
-        r = Eigen::Matrix <T, 2, 1> {};
+        r = std::array <T, 2> {};
             const auto&
-        X = x (0);
+        X = x[0];
             const auto&
-        Y = x (1);
+        Y = x[1];
             constexpr auto
         a = 1.;
             constexpr auto
         b = 10.;
-        r (0) = a * (1 - X);
-        r (1) = b * (Y - X * X);
+        r[0] = a * (1 - X);
+        r[1] = b * (Y - X * X);
         return r;
     };
     SUBCASE("newton")
     {
             const auto
-        x0 = Eigen::Vector2d { 100., 100. };
+        x0 = std::array { 100., 100. };
             auto
         r = newton <2> (mf, x0);
-        CHECK(r[0] == doctest::Approx { 65.67176514794734 });
-        CHECK(r[1] == doctest::Approx { 138.56848974267868 });
+        CHECK(r[0] == doctest::Approx { 65.67176514794734 }.epsilon (1e-14));
+        CHECK(r[1] == doctest::Approx { 138.56848974267868 }.epsilon (1e-14));
             const auto
-        y0 = Eigen::Vector2d { -10., -5. };
+        y0 = std::array { -10., -5. };
             auto
         s = newton <2> (mg, y0);
-        CHECK(s[0] == doctest::Approx { 1 });
-        CHECK(s[1] == doctest::Approx { 1 });
+        CHECK(s[0] == doctest::Approx { 1 }.epsilon (1e-14));
+        CHECK(s[1] == doctest::Approx { 1 }.epsilon (1e-14));
     }
     SUBCASE("newton, with custom convergence criterion")
     {
@@ -592,6 +592,77 @@ TEST_CASE("Multidimensional Newton with automatic differenciation")
             auto const
         [ result, info ] = newton (f1, 1.0, { /*default options*/ }, info::iterations);
         CHECK(info.iteration_count > 1);
+    }
+    SUBCASE("newton, with the size deduced")
+    {
+            auto
+        r = newton (mf, std::array { 100., 100. });
+        CHECK(r[0] == doctest::Approx { 65.67176514794734 }.epsilon (1e-14));
+        CHECK(r[1] == doctest::Approx { 138.56848974267868 }.epsilon (1e-14));
+    }
+    // Linear systems, whose solution Newton's method finds in one step, with
+    // dyadic values for which every operation is exact.
+    SUBCASE("newton, linear system with a zero pivot")
+    {
+        // A zero in the top left corner: requires pivoting.
+            auto
+        f = [] <class T> (std::array <T, 3> const& x)
+        {
+            return std::array <T, 3> {
+                  2. * x[1] + x[2] + 3.5
+                , x[0] + x[1] + 1.
+                , 4. * x[0] + 2. * x[2] - 5.
+            };
+        };
+            auto const
+        origin = std::array { 0., 0., 0. };
+            auto const
+        [ result, info ] = newton (f, origin, {}, info::iterations);
+        CHECK(result == std::array { 1., -2., 0.5 });
+        CHECK(info.converged);
+        CHECK(info.iteration_count == 1);
+    }
+    SUBCASE("newton, linear system with a tiny pivot")
+    {
+        // Without choosing the largest pivot, the first step gives
+        // x[0] = 0 instead of 1.
+            auto
+        f = [] <class T> (std::array <T, 2> const& x)
+        {
+            return std::array <T, 2> {
+                  1e-20 * x[0] + x[1] - 1.
+                , x[0] + x[1] - 2.
+            };
+        };
+            auto const
+        origin = std::array { 0., 0. };
+            auto const
+        [ result, info ] = newton (f, origin, {}, info::iterations);
+        CHECK(result == std::array { 1., 1. });
+        CHECK(info.converged);
+        CHECK(info.iteration_count == 1);
+    }
+    SUBCASE("newton, singular jacobian")
+    {
+            auto
+        f = [] <class T> (std::array <T, 2> const& x)
+        {
+            return std::array <T, 2> {
+                  x[0] + 2. * x[1] - 1.
+                , 2. * x[0] + 4. * x[1] - 3.
+            };
+        };
+        CHECK_THROWS_AS(
+              newton (f, std::array { 0., 0. })
+            , newton_zero_derivative_e
+        );
+            auto const
+        origin = std::array { 0., 0. };
+            auto const
+        [ result, info ] = newton (f, origin, {}, info::iterations);
+        CHECK(not info.converged);
+        CHECK(info.zero_derivative);
+        CHECK(result == std::array { 0., 0. });
     }
     #if 0
     SUBCASE("newton, throws if zero derivative")
@@ -662,93 +733,95 @@ TEST_CASE("Multidimensional Newton with automatic differenciation")
 TEST_CASE("Multidimensional Newton with jacobian")
 {
         auto
-    mf1 = [] <class T> (Eigen::Matrix <T, 2, 1> const& x)
+    mf1 = [] <class T> (std::array <T, 2> const& x)
     {
             auto
-        r = Eigen::Matrix <T, 2, 1> {};
+        r = std::array <T, 2> {};
             const auto&
-        b = x (0);
+        b = x[0];
             const auto&
-        h = x (1);
-        r (0) = 2 * h + 4 * b + 25 - 2272000 / b / b - 10 * 2272000 / h / b / b;
-        r (1) = 2 * b + 5 - 2272000 / h / h - 10 * 2272000 / h / h / b;
+        h = x[1];
+        r[0] = 2 * h + 4 * b + 25 - 2272000 / b / b - 10 * 2272000 / h / b / b;
+        r[1] = 2 * b + 5 - 2272000 / h / h - 10 * 2272000 / h / h / b;
         return r;
     };
         auto
-    mj1 = [] <class T> (Eigen::Matrix <T, 2, 1> const& x)
+    mj1 = [] <class T> (std::array <T, 2> const& x)
     {
             auto
-        r = Eigen::Matrix <T, 2, 2> {};
+        r = jacobian_t <T, 2> {};
             const auto&
-        b = x (0);
+        b = x[0];
             const auto&
-        h = x (1);
-        r (0, 0) = 4 + 2 * 2272000 / b / b / b + 20 * 2272000  / (h * h * h * b);
-        r (1, 1) = 2 * 2272000 * (b + 10) / (h * h * h * b);
-        r (0, 1) = 2 + 10 * 2272000 / (h * h * h * b);
-        r (1, 0) = r (0, 1);
+        h = x[1];
+        r[0][0] = 4 + 2 * 2272000 / b / b / b + 20 * 2272000  / (h * h * h * b);
+        r[1][1] = 2 * 2272000 * (b + 10) / (h * h * h * b);
+        r[0][1] = 2 + 10 * 2272000 / (h * h * h * b);
+        r[1][0] = r[0][1];
         return r;
     };
         auto
-    mf2 = [] <class T> (Eigen::Matrix <T, 2, 1> const& x)
+    mf2 = [] <class T> (std::array <T, 2> const& x)
     {
             auto
-        r = Eigen::Matrix <T, 2, 1> {};
+        r = std::array <T, 2> {};
             const auto&
-        X = x (0);
+        X = x[0];
             const auto&
-        Y = x (1);
+        Y = x[1];
             constexpr auto
         a = 1.;
             constexpr auto
         b = 10.;
-        r (0) = a * (1 - X);
-        r (1) = b * (Y - X * X);
+        r[0] = a * (1 - X);
+        r[1] = b * (Y - X * X);
         return r;
     };
         auto
-    mj2 = [] <class T> (Eigen::Matrix <T, 2, 1> const& x)
+    mj2 = [] <class T> (std::array <T, 2> const& x)
     {
             auto
-        r = Eigen::Matrix <T, 2, 2> {};
+        r = jacobian_t <T, 2> {};
             const auto&
-        X = x (0);
+        X = x[0];
             constexpr auto
         a = 1.;
             constexpr auto
         b = 10.;
-        r (0, 0) = -a;
-        r (1, 1) = b;
-        r (0, 1) = 0;
-        r (1, 0) = -2 * b * X;
+        r[0][0] = -a;
+        r[1][1] = b;
+        r[0][1] = 0;
+        r[1][0] = -2 * b * X;
         return r;
     };
         const auto
-    x0 = Eigen::Vector2d { 100., 100. };
+    x0 = std::array { 100., 100. };
     SUBCASE("newton")
     {
             auto
         r = newton <2> (mf1, mj1, x0);
-        CHECK(r[0] == doctest::Approx { 65.67176514794734 });
-        CHECK(r[1] == doctest::Approx { 138.56848974267868 });
+        CHECK(r[0] == doctest::Approx { 65.67176514794734 }.epsilon (1e-14));
+        CHECK(r[1] == doctest::Approx { 138.56848974267868 }.epsilon (1e-14));
             const auto
-        y0 = Eigen::Vector2d { -10., -5. };
+        y0 = std::array { -10., -5. };
             auto
         s = newton <2> (mf2, mj2, y0);
-        CHECK(s[0] == doctest::Approx { 1 });
-        CHECK(s[1] == doctest::Approx { 1 });
+        CHECK(s[0] == doctest::Approx { 1 }.epsilon (1e-14));
+        CHECK(s[1] == doctest::Approx { 1 }.epsilon (1e-14));
     }
         auto
     custom_cvg = [](
-          Eigen::Vector2d const& current
-        , Eigen::Vector2d const& past
-        , Eigen::Vector2d const& result
+          std::array <double, 2> const& current
+        , std::array <double, 2> const& past
+        , std::array <double, 2> const& result
     ){
+            auto const
+        change = std::hypot (past[0] - current[0], past[1] - current[1]);
+            auto const
+        relative_change = change / std::hypot (current[0], current[1]);
         return
-                (past - current).norm () / current.norm ()
-                <
-                1e-6
-            || result.squaredNorm () == 0
+               relative_change < 1e-6
+            || (result[0] == 0 && result[1] == 0)
         ;
     };
     SUBCASE("newton, with custom convergence criterion")
@@ -757,6 +830,96 @@ TEST_CASE("Multidimensional Newton with jacobian")
         r = newton <2> (mf1, mj1, x0, { .converged = custom_cvg });
         CHECK(r[0] == doctest::Approx { 65.67176514794734 });
         CHECK(r[1] == doctest::Approx { 138.56848974267868 });
+    }
+    SUBCASE("newton, with the size deduced")
+    {
+            auto
+        r = newton (mf1, mj1, x0);
+        CHECK(r[0] == doctest::Approx { 65.67176514794734 }.epsilon (1e-14));
+        CHECK(r[1] == doctest::Approx { 138.56848974267868 }.epsilon (1e-14));
+    }
+    // Linear systems, whose solution Newton's method finds in one step, with
+    // dyadic values for which every operation is exact.
+    SUBCASE("newton, linear system with a zero pivot")
+    {
+        // A zero in the top left corner: requires pivoting.
+            auto
+        f = [] (std::array <double, 3> const& x)
+        {
+            return std::array {
+                  2. * x[1] + x[2] + 3.5
+                , x[0] + x[1] + 1.
+                , 4. * x[0] + 2. * x[2] - 5.
+            };
+        };
+            auto
+        j = [] (std::array <double, 3> const&)
+        {
+            return jacobian_t <double, 3> {{
+                  { 0., 2., 1. }
+                , { 1., 1., 0. }
+                , { 4., 0., 2. }
+            }};
+        };
+            auto const
+        origin = std::array { 0., 0., 0. };
+            auto const
+        [ result, info ] = newton (f, j, origin, {}, info::iterations);
+        CHECK(result == std::array { 1., -2., 0.5 });
+        CHECK(info.converged);
+        CHECK(info.iteration_count == 1);
+    }
+    SUBCASE("newton, linear system with a tiny pivot")
+    {
+        // Without choosing the largest pivot, the first step gives
+        // x[0] = 0 instead of 1.
+            auto
+        f = [] (std::array <double, 2> const& x)
+        {
+            return std::array {
+                  1e-20 * x[0] + x[1] - 1.
+                , x[0] + x[1] - 2.
+            };
+        };
+            auto
+        j = [] (std::array <double, 2> const&)
+        {
+            return jacobian_t <double, 2> {{ { 1e-20, 1. }, { 1., 1. } }};
+        };
+            auto const
+        origin = std::array { 0., 0. };
+            auto const
+        [ result, info ] = newton (f, j, origin, {}, info::iterations);
+        CHECK(result == std::array { 1., 1. });
+        CHECK(info.converged);
+        CHECK(info.iteration_count == 1);
+    }
+    SUBCASE("newton, singular jacobian")
+    {
+            auto
+        f = [] (std::array <double, 2> const& x)
+        {
+            return std::array {
+                  x[0] + 2. * x[1] - 1.
+                , 2. * x[0] + 4. * x[1] - 3.
+            };
+        };
+            auto
+        j = [] (std::array <double, 2> const&)
+        {
+            return jacobian_t <double, 2> {{ { 1., 2. }, { 2., 4. } }};
+        };
+        CHECK_THROWS_AS(
+              newton (f, j, std::array { 0., 0. })
+            , newton_zero_derivative_e
+        );
+            auto const
+        origin = std::array { 0., 0. };
+            auto const
+        [ result, info ] = newton (f, j, origin, {}, info::iterations);
+        CHECK(not info.converged);
+        CHECK(info.zero_derivative);
+        CHECK(result == std::array { 0., 0. });
     }
     #if 0
     SUBCASE("newton, with info (convergence)")
