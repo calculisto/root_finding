@@ -1283,7 +1283,12 @@ info::data
     {
             std::vector <golden_section_convergence_t <Value, FunctionResult>>
         golden_section_info;
-            std::vector <std::tuple <int, int, FunctionResult, std::valarray <Value>>>
+            std::vector <std::tuple <
+                  int
+                , std::size_t
+                , FunctionResult
+                , std::valarray <Value>
+            >>
         convergence;
     };
 
@@ -1349,7 +1354,7 @@ powell (
     n = init.size ();
         auto
     xi = std::valarray (std::valarray (0., n), n);
-    for (auto i = 0u; i < n; ++i)
+    for (std::size_t i = 0; i < n; ++i)
     {
         xi[i][i] = 1.;
     }
@@ -1379,8 +1384,8 @@ powell (
             auto
         delta = std::numeric_limits <Value>::min ();
             auto
-        max_index = 0;
-        for (auto i = 0u; i < n; ++i)
+        max_index = std::size_t {};
+        for (std::size_t i = 0; i < n; ++i)
         {
                 auto
             f_ = [&](auto lambda){ return function (p + lambda * xi[i]); };

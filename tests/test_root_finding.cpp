@@ -508,8 +508,12 @@ TEST_CASE("Powel")
         for (auto&& [ i, j, f, p ]: info.convergence)
         {
             MESSAGE("iter: ", i, ", direction: ", j, ", f= ", f, ", p= ", p);
+        }
+        // One per line search.
+        for (auto&& line_search: info.golden_section_info)
+        {
             MESSAGE("Bracket minimum convergence:");
-            for (auto&& [a, b, c]: info.golden_section_info.at (i).bracket_minimum_info.convergence)
+            for (auto&& [a, b, c]: line_search.bracket_minimum_info.convergence)
             {
                 MESSAGE (fmt::format (
                       "  [{}, {}], [{}, {}], [{}, {}]"
@@ -519,7 +523,7 @@ TEST_CASE("Powel")
                 ));
             }
             MESSAGE("Golden section search convergence:");
-            for (auto&& [a, b, c, d]: info.golden_section_info.at (i).convergence)
+            for (auto&& [a, b, c, d]: line_search.convergence)
             {
                 MESSAGE (fmt::format (
                       "  [{}, {}], [{}, {}], [{}, {}], [{}, {}]"
