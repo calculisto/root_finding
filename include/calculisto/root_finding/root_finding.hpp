@@ -1436,10 +1436,11 @@ powell (
                 info_data.convergence.push_back ({j, i, f, p});
             }
         }
+        // The function at the point extrapolated along the average direction.
             const auto
-        f3 = function (2. * p - p0);
-        if (f3 < f0 && (f0 - 2. * f + f3)
-            * pow (f0 - f - delta, 2.) < 0.5 * pow (f0 - f3, 2.)
+        f_extrapolated = function (2. * p - p0);
+        if (f_extrapolated < f0 && (f0 - 2. * f + f_extrapolated)
+            * pow (f0 - f - delta, 2.) < 0.5 * pow (f0 - f_extrapolated, 2.)
         ){
                 const auto
             xi_ = p - p0;

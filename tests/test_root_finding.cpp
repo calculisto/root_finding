@@ -60,12 +60,12 @@ df2 = [](double x){ return -sin (x) - 1; };
 target2 = 0.7390851332151606416553120876738734040134 ;
 
     auto
-f3 = [](auto x){ throw int {}; return static_cast <decltype (x)> (1); };
+f3 = [] <class T> (T) -> T { throw int {}; };
     auto
 df3 = [](double) { return 0; };
 
     auto
-f4 = [](double x){ return static_cast <decltype (x)> (1); };
+f4 = [](double) { return 1.; };
     auto
 df4 = [](double) { throw int {}; return 1.; };
 
