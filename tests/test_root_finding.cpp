@@ -653,6 +653,26 @@ TEST_CASE("Multidimensional Newton with automatic differenciation")
         [ result, info ] = newton (f1, 1.0, { /*default options*/ }, info::iterations);
         CHECK(info.iteration_count > 1);
     }
+    // Newton's method converges quadratically near the root: a wrong
+    // derivative makes it slower (e.g. a wrong Jacobian took 13 iterations
+    // instead of 6 for mf1). The bounds are the counts measured with gcc and
+    // clang on x86-64; the count may vary with the rounding (e.g. with FMA
+    // contraction), hence a bound rather than an equality.
+    SUBCASE("newton, iteration count")
+    {
+            auto const
+        x0 = std::array { 100., 100. };
+            auto const
+        [ r, info_r ] = newton (mf, x0, {}, info::iterations);
+        CHECK(info_r.converged);
+        CHECK(info_r.iteration_count <= 6);
+            auto const
+        y0 = std::array { -10., -5. };
+            auto const
+        [ s, info_s ] = newton (mg, y0, {}, info::iterations);
+        CHECK(info_s.converged);
+        CHECK(info_s.iteration_count <= 2);
+    }
     SUBCASE("newton, with the size deduced")
     {
             auto
@@ -814,9 +834,9 @@ TEST_CASE("Multidimensional Newton with jacobian")
         b = x[0];
             const auto&
         h = x[1];
-        r[0][0] = 4 + 2 * 2272000 / b / b / b + 20 * 2272000  / (h * h * h * b);
+        r[0][0] = 4 + 2 * 2272000 / b / b / b + 20 * 2272000 / (h * b * b * b);
         r[1][1] = 2 * 2272000 * (b + 10) / (h * h * h * b);
-        r[0][1] = 2 + 10 * 2272000 / (h * h * h * b);
+        r[0][1] = 2 + 10 * 2272000 / (h * h * b * b);
         r[1][0] = r[0][1];
         return r;
     };
@@ -890,6 +910,24 @@ TEST_CASE("Multidimensional Newton with jacobian")
         r = newton <2> (mf1, mj1, x0, { .converged = custom_cvg });
         CHECK(r[0] == doctest::Approx { 65.67176514794734 });
         CHECK(r[1] == doctest::Approx { 138.56848974267868 });
+    }
+    // Newton's method converges quadratically near the root: a wrong
+    // derivative makes it slower (e.g. a wrong Jacobian took 13 iterations
+    // instead of 6 for mf1). The bounds are the counts measured with gcc and
+    // clang on x86-64; the count may vary with the rounding (e.g. with FMA
+    // contraction), hence a bound rather than an equality.
+    SUBCASE("newton, iteration count")
+    {
+            auto const
+        [ r, info_r ] = newton (mf1, mj1, x0, {}, info::iterations);
+        CHECK(info_r.converged);
+        CHECK(info_r.iteration_count <= 6);
+            auto const
+        y0 = std::array { -10., -5. };
+            auto const
+        [ s, info_s ] = newton (mf2, mj2, y0, {}, info::iterations);
+        CHECK(info_s.converged);
+        CHECK(info_s.iteration_count <= 2);
     }
     SUBCASE("newton, with the size deduced")
     {
