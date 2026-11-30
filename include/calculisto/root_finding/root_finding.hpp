@@ -53,14 +53,14 @@ info
             constexpr auto
         none = info_tag_t { 0 };
             constexpr auto
-        iterations = info_tag_t { 1 };
+        evaluations = info_tag_t { 1 };
             constexpr auto
         convergence = info_tag_t { 2 };
     }
         constexpr auto
     none = info_t <tag::none> {};
         constexpr auto
-    iterations = info_t <tag::iterations> {};
+    evaluations = info_t <tag::evaluations> {};
         constexpr auto
     convergence = info_t <tag::convergence> {};
 
@@ -76,11 +76,13 @@ info
             function_threw = false;
         };
             struct
-        base_iterations_t
+        base_evaluations_t
             : base_t
         {
+            // The number of calls of the function, including one that threw
+            // (a derivative or a Jacobian is called at most as many times).
                 int
-            iteration_count;
+            evaluation_count = 0;
         };
 
         // Select the right data type
@@ -174,8 +176,8 @@ newton_zero_derivative_e
 info::data
 {
         struct
-    newton_iterations_t
-        : base_iterations_t
+    newton_evaluations_t
+        : base_evaluations_t
     {
             bool
         zero_derivative = false;
@@ -206,10 +208,10 @@ info::data
 
         template <class... Ts>
         struct
-    select <NewtonTag, tag::iterations, Ts...>
+    select <NewtonTag, tag::evaluations, Ts...>
     {
             using
-        type = newton_iterations_t;
+        type = newton_evaluations_t;
     };
 
         template <
@@ -258,11 +260,11 @@ newton (
       info_t <InfoTag> info = info::none
 ){
         constexpr static auto
-    need_info_iterations = InfoTag == info::tag::iterations;
+    need_info_evaluations = InfoTag == info::tag::evaluations;
         constexpr static auto
     need_info_convergence = InfoTag == info::tag::convergence;;
         constexpr static auto
-    need_info = need_info_iterations || need_info_convergence;
+    need_info = need_info_evaluations || need_info_convergence;
 
         [[maybe_unused]]
         auto
@@ -282,6 +284,10 @@ newton (
     {
             auto
         f = FunctionResult {};
+        if constexpr (need_info_evaluations)
+        {
+            ++info_data.evaluation_count;
+        }
         try
         {
             f = std::forward <Function> (function) (current);
@@ -339,10 +345,6 @@ newton (
         }
         if (options.converged (current, past, f))
         {
-            if constexpr (need_info_iterations)
-            {
-                info_data.iteration_count = i;
-            }
             if constexpr (need_info)
             {
                 return std::pair { current, info_data };
@@ -391,11 +393,11 @@ newton (
         , "automatic differentiation requires this"
     );
         constexpr static auto
-    need_info_iterations = InfoTag == info::tag::iterations;
+    need_info_evaluations = InfoTag == info::tag::evaluations;
         constexpr static auto
     need_info_convergence = InfoTag == info::tag::convergence;;
         constexpr static auto
-    need_info = need_info_iterations || need_info_convergence;
+    need_info = need_info_evaluations || need_info_convergence;
 
         [[maybe_unused]]
         auto
@@ -421,6 +423,10 @@ newton (
     {
             auto
         f_df = dual_type {};
+        if constexpr (need_info_evaluations)
+        {
+            ++info_data.evaluation_count;
+        }
         try
         {
             f_df = std::forward <Function> (function) (current);
@@ -466,10 +472,6 @@ newton (
         }
         if (options.converged (current.value, past.value, f))
         {
-            if constexpr (need_info_iterations)
-            {
-                info_data.iteration_count = i;
-            }
             if constexpr (need_info)
             {
                 return std::pair { current.value, info_data };
@@ -567,8 +569,8 @@ brent_no_sign_change_e
 info::data
 {
         struct
-    brent_iterations_t
-        : base_iterations_t
+    brent_evaluations_t
+        : base_evaluations_t
     {
             bool
         no_sign_change = false;
@@ -594,10 +596,10 @@ info::data
 
         template <class... Ts>
         struct
-    select <BrentTag, tag::iterations, Ts...>
+    select <BrentTag, tag::evaluations, Ts...>
     {
             using
-        type = brent_iterations_t;
+        type = brent_evaluations_t;
     };
 
         template <class Value, class FunctionResult>
@@ -609,9 +611,8 @@ info::data
     };
 } // namespace info::data
 
-// The root, or with info, the root and the info. The iteration count is the
-// number of evaluations of f besides those at a and b. If f (a) or f (b) is
-// zero, that end is returned at once.
+// The root, or with info, the root and the info. If f (a) or f (b) is zero,
+// that end is returned at once.
     template <
           class Function
         , std::floating_point Value
@@ -631,11 +632,11 @@ brent (
       info_t <InfoTag> info = info::none
 ){
         constexpr static auto
-    need_info_iterations = InfoTag == info::tag::iterations;
+    need_info_evaluations = InfoTag == info::tag::evaluations;
         constexpr static auto
     need_info_convergence = InfoTag == info::tag::convergence;
         constexpr static auto
-    need_info = need_info_iterations || need_info_convergence;
+    need_info = need_info_evaluations || need_info_convergence;
 
         [[maybe_unused]]
         auto
@@ -670,6 +671,10 @@ brent (
         auto
     evaluate = [&] (Value const& x, FunctionResult& fx)
     {
+        if constexpr (need_info_evaluations)
+        {
+            ++info_data.evaluation_count;
+        }
         if constexpr (need_info)
         {
             try
@@ -690,10 +695,6 @@ brent (
         return true;
     };
 
-    if constexpr (need_info_iterations)
-    {
-        info_data.iteration_count = 0;
-    }
         auto
     fa = FunctionResult {};
         auto
@@ -753,10 +754,6 @@ brent (
         }
         if (options.converged (b, c, fb, fc))
         {
-            if constexpr (need_info_iterations)
-            {
-                info_data.iteration_count = iteration;
-            }
             return result (b);
         }
         if (iteration == options.max_iter)
@@ -953,10 +950,10 @@ info::data
 {
         template <class... Ts>
         struct
-    select <MultidimensionalNewtonTag, tag::iterations, Ts...>
+    select <MultidimensionalNewtonTag, tag::evaluations, Ts...>
     {
             using
-        type = newton_iterations_t;
+        type = newton_evaluations_t;
     };
 
         template <
@@ -1043,11 +1040,11 @@ newton (
       info_t <InfoTag> info = info::none
 ){
         constexpr static auto
-    need_info_iterations = InfoTag == info::tag::iterations;
+    need_info_evaluations = InfoTag == info::tag::evaluations;
         constexpr static auto
     need_info_convergence = InfoTag == info::tag::convergence;;
         constexpr static auto
-    need_info = need_info_iterations || need_info_convergence;
+    need_info = need_info_evaluations || need_info_convergence;
 
         using
     dual_type = automatic_differentiation::dual_t <Size, Value>;
@@ -1086,6 +1083,10 @@ newton (
     f_df = std::array <dual_type, Size> {};
     for (int iter = 0; iter < options.max_iter; ++iter)
     {
+        if constexpr (need_info_evaluations)
+        {
+            ++info_data.evaluation_count;
+        }
         try
         {
             f_df = std::forward <Function> (function) (current);
@@ -1139,10 +1140,6 @@ newton (
         current_f = detail::values (f_df);
         if (options.converged (current_value, detail::values (past), current_f))
         {
-            if constexpr (need_info_iterations)
-            {
-                info_data.iteration_count = iter;
-            }
             if constexpr (need_info)
             {
                 return std::pair { current_value, info_data };
@@ -1192,11 +1189,11 @@ newton (
       info_t <InfoTag> info = info::none
 ){
         constexpr static auto
-    need_info_iterations = InfoTag == info::tag::iterations;
+    need_info_evaluations = InfoTag == info::tag::evaluations;
         constexpr static auto
     need_info_convergence = InfoTag == info::tag::convergence;;
         constexpr static auto
-    need_info = need_info_iterations || need_info_convergence;
+    need_info = need_info_evaluations || need_info_convergence;
 
         using
     vector_type = std::array <Value, Size>;
@@ -1221,6 +1218,10 @@ newton (
     {
             auto
         f = vector_type {};
+        if constexpr (need_info_evaluations)
+        {
+            ++info_data.evaluation_count;
+        }
         try
         {
             f = std::forward <Function> (function) (current);
@@ -1289,10 +1290,6 @@ newton (
         }
         if (options.converged (current, past, f))
         {
-            if constexpr (need_info_iterations)
-            {
-                info_data.iteration_count = i;
-            }
             if constexpr (need_info)
             {
                 return std::pair { current, info_data };

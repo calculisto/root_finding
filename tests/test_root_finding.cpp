@@ -121,11 +121,34 @@ TEST_CASE("Newton")
             , newton_no_convergence_e
         );
     }
-    SUBCASE("newton, with info (iteration count)")
+    SUBCASE("newton, with info (evaluation count)")
+    {
+            auto
+        calls = 0;
+            auto const
+        [ result, info ] = newton (
+              [&] (auto x) { ++calls; return f1 (x); }
+            , df1
+            , 1.0
+            , { /*default options*/ }
+            , info::evaluations
+        );
+        CHECK(info.converged);
+        CHECK(calls > 1);
+        CHECK(info.evaluation_count == calls);
+    }
+    SUBCASE("newton, with info (evaluation count) without convergence")
     {
             auto const
-        [ result, info ] = newton (f1, df1, 1.0, { /*default options*/ }, info::iterations);
-        CHECK(info.iteration_count > 1);
+        [ result, info ] = newton (
+              f1
+            , df1
+            , 1.0
+            , { .max_iter = 3 }
+            , info::evaluations
+        );
+        CHECK(not info.converged);
+        CHECK(info.evaluation_count == 3);
     }
     SUBCASE("newton, with info (convergence)")
     {
@@ -151,23 +174,26 @@ TEST_CASE("Newton")
     SUBCASE("In fact, with any info, never throw")
     {
             auto const
-        [ result, info ] = newton (f1, [](auto){ return 0.0; }, 1.0, {}, info::iterations);
+        [ result, info ] = newton (f1, [](auto){ return 0.0; }, 1.0, {}, info::evaluations);
         CHECK(!info.converged);
         CHECK(info.zero_derivative);
+        CHECK(info.evaluation_count == 1);
     }
     SUBCASE("newton, user function throws, with info")
     {
             auto const
-        [ result, info ] = newton (f3, df3, 1.0, {}, info::iterations);
+        [ result, info ] = newton (f3, df3, 1.0, {}, info::evaluations);
         CHECK(!info.converged);
         CHECK(info.function_threw);
+        CHECK(info.evaluation_count == 1);
     }
     SUBCASE("newton, user derivative throws, with info")
     {
             auto const
-        [ result, info ] = newton (f4, df4, 1.0, {}, info::iterations);
+        [ result, info ] = newton (f4, df4, 1.0, {}, info::evaluations);
         CHECK(!info.converged);
         CHECK(info.derivative_threw);
+        CHECK(info.evaluation_count == 1);
     }
     SUBCASE("Use alternative convergence predicate")
     {
@@ -247,11 +273,32 @@ TEST_CASE("Newton with automatic differenciation")
             , newton_no_convergence_e
         );
     }
-    SUBCASE("newton, with info (iteration count)")
+    SUBCASE("newton, with info (evaluation count)")
+    {
+            auto
+        calls = 0;
+            auto const
+        [ result, info ] = newton (
+              [&] (auto x) { ++calls; return f1 (x); }
+            , 1.0
+            , { /*default options*/ }
+            , info::evaluations
+        );
+        CHECK(info.converged);
+        CHECK(calls > 1);
+        CHECK(info.evaluation_count == calls);
+    }
+    SUBCASE("newton, with info (evaluation count) without convergence")
     {
             auto const
-        [ result, info ] = newton (f1, 1.0, { /*default options*/ }, info::iterations);
-        CHECK(info.iteration_count > 1);
+        [ result, info ] = newton (
+              f1
+            , 1.0
+            , { .max_iter = 3 }
+            , info::evaluations
+        );
+        CHECK(not info.converged);
+        CHECK(info.evaluation_count == 3);
     }
     SUBCASE("newton, with info (convergence)")
     {
@@ -277,9 +324,10 @@ TEST_CASE("Newton with automatic differenciation")
     SUBCASE("newton, user function throws, with info")
     {
             auto const
-        [ result, info ] = newton (f3, 1.0, {}, info::iterations);
+        [ result, info ] = newton (f3, 1.0, {}, info::evaluations);
         CHECK(!info.converged);
         CHECK(info.function_threw);
+        CHECK(info.evaluation_count == 1);
     }
     SUBCASE("Use alternative convergence predicate")
     {
@@ -381,7 +429,7 @@ TEST_CASE("Brent")
                 , c.a
                 , c.b
                 , {}
-                , info::iterations
+                , info::evaluations
             );
             CHECK(info.converged);
             // Within Brent's tolerance, 4 epsilon relative, of the root, or a
@@ -392,8 +440,8 @@ TEST_CASE("Brent")
                    <= 4 * std::numeric_limits <double>::epsilon ()
                       * fabs (c.root)
             ));
-            CHECK(info.iteration_count == count - 2);
-            CHECK(info.iteration_count <= c.max_iterations);
+            CHECK(info.evaluation_count == count);
+            CHECK(count - 2 <= c.max_iterations);
         }
     }
     SUBCASE("brent keeps a bracket")
@@ -439,11 +487,11 @@ TEST_CASE("Brent")
             , -1.
             , 1.
             , {}
-            , info::iterations
+            , info::evaluations
         );
         CHECK(x == 1.);
         CHECK(info.converged);
-        CHECK(info.iteration_count == 0);
+        CHECK(info.evaluation_count == 2);
         CHECK(brent ([] (double y) { return y + 1; }, -1., 1.) == -1.);
         // Also with a convergence test that doesn't look at f: Brent's steps
         // would move away from the root.
@@ -470,7 +518,7 @@ TEST_CASE("Brent")
                )
             == 1.
         );
-        // Returned at once, without any iteration.
+        // Returned at once, after evaluating f at the ends only.
         for (auto const end: { -1., 1. })
         {
                 auto const
@@ -479,10 +527,10 @@ TEST_CASE("Brent")
                 , -1.
                 , 1.
                 , { .converged = ignoring_f }
-                , info::iterations
+                , info::evaluations
             );
             CHECK(root == end);
-            CHECK(info_end.iteration_count == 0);
+            CHECK(info_end.evaluation_count == 2);
         }
     }
     SUBCASE("brent's convergence test")
@@ -569,9 +617,10 @@ TEST_CASE("Brent")
                     return false;
                 }
               }
-            , info::iterations
+            , info::evaluations
         );
         CHECK(not info.converged);
+        CHECK(info.evaluation_count == 2000 + 2);
         CHECK(std::isfinite (x));
         CHECK(fabs (x - target1) <= 1e-14);
         CHECK_THROWS_AS(
@@ -612,17 +661,19 @@ TEST_CASE("Brent")
             , brent_no_sign_change_e
         );
             auto const
-        [ x, info ] = brent (f1, 0.0, 0.1, {}, info::iterations);
+        [ x, info ] = brent (f1, 0.0, 0.1, {}, info::evaluations);
         CHECK(not info.converged);
         CHECK(info.no_sign_change);
+        CHECK(info.evaluation_count == 2);
     }
     SUBCASE("brent with a function that throws")
     {
         CHECK_THROWS_AS(brent (f3, 0.0, 0.1), int);
             auto const
-        [ x, info ] = brent (f3, 0.0, 0.1, {}, info::iterations);
+        [ x, info ] = brent (f3, 0.0, 0.1, {}, info::evaluations);
         CHECK(not info.converged);
         CHECK(info.function_threw);
+        CHECK(info.evaluation_count == 1);
     }
     SUBCASE("brent in float")
     {
@@ -689,31 +740,40 @@ TEST_CASE("Multidimensional Newton with automatic differenciation")
         r = newton (f1, 1.0, { .converged = cvg1 });
         CHECK(r == doctest::Approx { target1 });
     }
-    SUBCASE("newton, with info (iteration count)")
+    SUBCASE("newton, with info (evaluation count)")
     {
+            auto
+        calls = 0;
             auto const
-        [ result, info ] = newton (f1, 1.0, { /*default options*/ }, info::iterations);
-        CHECK(info.iteration_count > 1);
+        [ result, info ] = newton (
+              [&] (auto x) { ++calls; return f1 (x); }
+            , 1.0
+            , { /*default options*/ }
+            , info::evaluations
+        );
+        CHECK(info.converged);
+        CHECK(calls > 1);
+        CHECK(info.evaluation_count == calls);
     }
     // Newton's method converges quadratically near the root: a wrong
-    // derivative makes it slower (e.g. a wrong Jacobian took 13 iterations
-    // instead of 6 for mf1). The bounds are the counts measured with gcc and
+    // derivative makes it slower (e.g. a wrong Jacobian took 14 evaluations
+    // instead of 7 for mf1). The bounds are the counts measured with gcc and
     // clang on x86-64; the count may vary with the rounding (e.g. with FMA
     // contraction), hence a bound rather than an equality.
-    SUBCASE("newton, iteration count")
+    SUBCASE("newton, evaluation count")
     {
             auto const
         x0 = std::array { 100., 100. };
             auto const
-        [ r, info_r ] = newton (mf, x0, {}, info::iterations);
+        [ r, info_r ] = newton (mf, x0, {}, info::evaluations);
         CHECK(info_r.converged);
-        CHECK(info_r.iteration_count <= 6);
+        CHECK(info_r.evaluation_count <= 7);
             auto const
         y0 = std::array { -10., -5. };
             auto const
-        [ s, info_s ] = newton (mg, y0, {}, info::iterations);
+        [ s, info_s ] = newton (mg, y0, {}, info::evaluations);
         CHECK(info_s.converged);
-        CHECK(info_s.iteration_count <= 2);
+        CHECK(info_s.evaluation_count <= 3);
     }
     SUBCASE("newton, with the size deduced")
     {
@@ -739,10 +799,10 @@ TEST_CASE("Multidimensional Newton with automatic differenciation")
             auto const
         origin = std::array { 0., 0., 0. };
             auto const
-        [ result, info ] = newton (f, origin, {}, info::iterations);
+        [ result, info ] = newton (f, origin, {}, info::evaluations);
         CHECK(result == std::array { 1., -2., 0.5 });
         CHECK(info.converged);
-        CHECK(info.iteration_count == 1);
+        CHECK(info.evaluation_count == 2);
     }
     SUBCASE("newton, linear system with a tiny pivot")
     {
@@ -759,10 +819,10 @@ TEST_CASE("Multidimensional Newton with automatic differenciation")
             auto const
         origin = std::array { 0., 0. };
             auto const
-        [ result, info ] = newton (f, origin, {}, info::iterations);
+        [ result, info ] = newton (f, origin, {}, info::evaluations);
         CHECK(result == std::array { 1., 1. });
         CHECK(info.converged);
-        CHECK(info.iteration_count == 1);
+        CHECK(info.evaluation_count == 2);
     }
     SUBCASE("newton, singular jacobian")
     {
@@ -781,7 +841,7 @@ TEST_CASE("Multidimensional Newton with automatic differenciation")
             auto const
         origin = std::array { 0., 0. };
             auto const
-        [ result, info ] = newton (f, origin, {}, info::iterations);
+        [ result, info ] = newton (f, origin, {}, info::evaluations);
         CHECK(not info.converged);
         CHECK(info.zero_derivative);
         CHECK(result == std::array { 0., 0. });
@@ -811,7 +871,7 @@ TEST_CASE("Multidimensional Newton with automatic differenciation")
     SUBCASE("newton, with info (iteration count)")
     {
             auto const
-        [ result, info ] = newton (f1, 1.0, { /*default options*/ }, info::iterations);
+        [ result, info ] = newton (f1, 1.0, { /*default options*/ }, info::evaluations);
         CHECK(info.iteration_count > 1);
     }
     SUBCASE("newton, with info (convergence)")
@@ -838,7 +898,7 @@ TEST_CASE("Multidimensional Newton with automatic differenciation")
     SUBCASE("newton, user function throws, with info")
     {
             auto const
-        [ result, info ] = newton (f3, 1.0, {}, info::iterations);
+        [ result, info ] = newton (f3, 1.0, {}, info::evaluations);
         CHECK(!info.converged);
         CHECK(info.function_threw);
     }
@@ -954,22 +1014,22 @@ TEST_CASE("Multidimensional Newton with jacobian")
         CHECK(r[1] == doctest::Approx { 138.56848974267868 });
     }
     // Newton's method converges quadratically near the root: a wrong
-    // derivative makes it slower (e.g. a wrong Jacobian took 13 iterations
-    // instead of 6 for mf1). The bounds are the counts measured with gcc and
+    // derivative makes it slower (e.g. a wrong Jacobian took 14 evaluations
+    // instead of 7 for mf1). The bounds are the counts measured with gcc and
     // clang on x86-64; the count may vary with the rounding (e.g. with FMA
     // contraction), hence a bound rather than an equality.
-    SUBCASE("newton, iteration count")
+    SUBCASE("newton, evaluation count")
     {
             auto const
-        [ r, info_r ] = newton (mf1, mj1, x0, {}, info::iterations);
+        [ r, info_r ] = newton (mf1, mj1, x0, {}, info::evaluations);
         CHECK(info_r.converged);
-        CHECK(info_r.iteration_count <= 6);
+        CHECK(info_r.evaluation_count <= 7);
             auto const
         y0 = std::array { -10., -5. };
             auto const
-        [ s, info_s ] = newton (mf2, mj2, y0, {}, info::iterations);
+        [ s, info_s ] = newton (mf2, mj2, y0, {}, info::evaluations);
         CHECK(info_s.converged);
-        CHECK(info_s.iteration_count <= 2);
+        CHECK(info_s.evaluation_count <= 3);
     }
     SUBCASE("newton, with the size deduced")
     {
@@ -1004,10 +1064,10 @@ TEST_CASE("Multidimensional Newton with jacobian")
             auto const
         origin = std::array { 0., 0., 0. };
             auto const
-        [ result, info ] = newton (f, j, origin, {}, info::iterations);
+        [ result, info ] = newton (f, j, origin, {}, info::evaluations);
         CHECK(result == std::array { 1., -2., 0.5 });
         CHECK(info.converged);
-        CHECK(info.iteration_count == 1);
+        CHECK(info.evaluation_count == 2);
     }
     SUBCASE("newton, linear system with a tiny pivot")
     {
@@ -1029,10 +1089,10 @@ TEST_CASE("Multidimensional Newton with jacobian")
             auto const
         origin = std::array { 0., 0. };
             auto const
-        [ result, info ] = newton (f, j, origin, {}, info::iterations);
+        [ result, info ] = newton (f, j, origin, {}, info::evaluations);
         CHECK(result == std::array { 1., 1. });
         CHECK(info.converged);
-        CHECK(info.iteration_count == 1);
+        CHECK(info.evaluation_count == 2);
     }
     SUBCASE("newton, singular jacobian")
     {
@@ -1056,7 +1116,7 @@ TEST_CASE("Multidimensional Newton with jacobian")
             auto const
         origin = std::array { 0., 0. };
             auto const
-        [ result, info ] = newton (f, j, origin, {}, info::iterations);
+        [ result, info ] = newton (f, j, origin, {}, info::evaluations);
         CHECK(not info.converged);
         CHECK(info.zero_derivative);
         CHECK(result == std::array { 0., 0. });
@@ -1074,7 +1134,7 @@ TEST_CASE("Multidimensional Newton with jacobian")
     SUBCASE("newton, with info (iteration count)")
     {
             auto const
-        [ result, info ] = newton (f1, 1.0, { /*default options*/ }, info::iterations);
+        [ result, info ] = newton (f1, 1.0, { /*default options*/ }, info::evaluations);
         CHECK(info.iteration_count > 1);
     }
     SUBCASE("newton, throws if zero derivative")
@@ -1101,7 +1161,7 @@ TEST_CASE("Multidimensional Newton with jacobian")
     SUBCASE("newton, with info (iteration count)")
     {
             auto const
-        [ result, info ] = newton (f1, 1.0, { /*default options*/ }, info::iterations);
+        [ result, info ] = newton (f1, 1.0, { /*default options*/ }, info::evaluations);
         CHECK(info.iteration_count > 1);
     }
     SUBCASE("newton, with info (convergence)")
@@ -1128,7 +1188,7 @@ TEST_CASE("Multidimensional Newton with jacobian")
     SUBCASE("newton, user function throws, with info")
     {
             auto const
-        [ result, info ] = newton (f3, 1.0, {}, info::iterations);
+        [ result, info ] = newton (f3, 1.0, {}, info::evaluations);
         CHECK(!info.converged);
         CHECK(info.function_threw);
     }
