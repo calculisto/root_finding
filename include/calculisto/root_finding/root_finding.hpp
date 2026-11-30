@@ -112,36 +112,37 @@ info
 NewtonTag
 {};
 
-// How it stops, by default
-    template <
-          class Value
-        , class FunctionResult
-    >
+// The convergence tests are called with the last three iterates, current,
+// previous and before_previous (infinite at the first iteration), and with
+// the function at previous.
+
+// How it stops, by default: when f (previous) is zero, when the step is at
+// most epsilon |current|, or when the step no longer shrinks while it is at
+// most sqrt (epsilon) |current|. Near a simple root, a converging step shrinks
+// quadratically: one that doesn't is the rounding noise of the function, and
+// current is then as accurate as the function allows. The test against
+// epsilon |current| alone is never met when that noise is larger, and the
+// iterates cycle.
+    template <std::floating_point Value, class FunctionResult>
     bool
 newton_default_converged (
-      Value            const& current
-    , Value            const& past
-    , FunctionResult   const& result
+      Value          const& current
+    , Value          const& previous
+    , Value          const& before_previous
+    , FunctionResult const& f
 ){
-        using std::fabs;
+        using std::fabs, std::sqrt;
+        constexpr auto
+    epsilon = std::numeric_limits <Value>::epsilon ();
+        auto const
+    step = fabs (current - previous);
+        auto const
+    previous_step = fabs (previous - before_previous);
     return
-           fabs ((past - current) / current)
-           <
-           std::numeric_limits <Value>::epsilon ()
-        || result == 0;
+           f == 0
+        || step <= epsilon * fabs (current)
+        || (step >= previous_step && step <= sqrt (epsilon) * fabs (current))
     ;
-}
-
-// Build an alternative simple convergence predicate
-    template <class Value>
-    auto
-make_newton_simple_converged (Value const& tolerance)
-{
-    return [=](auto const& current, auto const& past, auto const& result)
-    {
-            using std::fabs;
-        return fabs ((past - current) / current) < tolerance || result == 0;
-    };
 }
 
 // What options it can take
@@ -157,6 +158,7 @@ newton_options_t
     max_iter = 100;
         std::function <bool (
           Value const&
+        , Value const&
         , Value const&
         , FunctionResult const&
     )>
@@ -235,7 +237,7 @@ info::data
     template <
           class Function
         , class Derivative
-        , class Value
+        , std::floating_point Value
         , info_tag_t InfoTag = info::tag::none
         , class FunctionResult = std::invoke_result_t <Function&, Value const&>
         , class DerivativeResult
@@ -277,9 +279,11 @@ newton (
         , Value
     > {};
 
-        Value
-    past;
-        Value
+        auto
+    before_previous = std::numeric_limits <Value>::infinity ();
+        auto
+    previous = before_previous;
+        auto
     current = initial_guess;
     for (int i = 0; i < options.max_iter; ++i)
     {
@@ -338,13 +342,14 @@ newton (
                 throw newton_zero_derivative_e {};
             }
         }
-        past = current;
+        before_previous = previous;
+        previous = current;
         current -= f / df;
         if constexpr (need_info_convergence)
         {
             info_data.convergence.push_back ({current, f, df});
         }
-        if (options.converged (current, past, f))
+        if (options.converged (current, previous, before_previous, f))
         {
             if constexpr (need_info)
             {
@@ -377,7 +382,7 @@ newton (
         , info_tag_t InfoTag = info::tag::none
     >
     requires
-           automatic_differentiation::dual_value_type <Value>
+           std::floating_point <Value>
         && std::convertible_to <
               std::invoke_result_t <
                   Function&
@@ -414,8 +419,10 @@ newton (
         using
     dual_type = automatic_differentiation::dual_t <1, Value>;
 
-        auto 
-    past = dual_type {};
+        auto
+    before_previous = std::numeric_limits <Value>::infinity ();
+        auto
+    previous = before_previous;
         auto
     current = automatic_differentiation::independent_variable <1, Value> (
           initial_guess
@@ -463,7 +470,8 @@ newton (
                 throw newton_zero_derivative_e {};
             }
         }
-        past = current;
+        before_previous = previous;
+        previous = current.value;
         current -= f / df;
         // FIXME: needed?
         current.differentials[0] = 1;
@@ -472,7 +480,7 @@ newton (
         {
             info_data.convergence.push_back ({current.value, f, df});
         }
-        if (options.converged (current.value, past.value, f))
+        if (options.converged (current.value, previous, before_previous, f))
         {
             if constexpr (need_info)
             {
@@ -975,30 +983,44 @@ info::data
     };
 } // namespace info::data
 
-    template <std::size_t Size, class Value>
+// The default test of the multidimensional Newton methods: that of the
+// one-dimensional ones (newton_default_converged), with the Euclidean norms of
+// the steps and of current, and f (previous) zero in every component.
+    template <std::size_t Size, std::floating_point Value>
     bool
 default_multidimensional_newton_convergence_test (
       std::array <Value, Size> const& current
-    , std::array <Value, Size> const& past
-    , std::array <Value, Size> const& result
+    , std::array <Value, Size> const& previous
+    , std::array <Value, Size> const& before_previous
+    , std::array <Value, Size> const& f
 ){
+        using std::sqrt;
         auto
     difference = std::array <Value, Size> {};
         auto
-    result_squared_norm = Value {};
+    previous_difference = std::array <Value, Size> {};
+        auto
+    f_is_zero = true;
     for (std::size_t i = 0; i < Size; ++i)
     {
-        difference[i] = past[i] - current[i];
-        result_squared_norm += result[i] * result[i];
+        difference[i] = current[i] - previous[i];
+        previous_difference[i] = previous[i] - before_previous[i];
+        f_is_zero = f_is_zero && f[i] == 0;
     }
+        constexpr auto
+    epsilon = std::numeric_limits <Value>::epsilon ();
+        auto const
+    step = detail::euclidean_norm (difference);
+        auto const
+    previous_step = detail::euclidean_norm (previous_difference);
+        auto const
+    norm = detail::euclidean_norm (current);
     return
-            detail::euclidean_norm (difference)
-            / detail::euclidean_norm (current)
-            <
-            std::numeric_limits <Value>::epsilon ()
-        || result_squared_norm == 0
+           f_is_zero
+        || step <= epsilon * norm
+        || (step >= previous_step && step <= sqrt (epsilon) * norm)
     ;
-};
+}
     template <std::size_t Size, class Value>
     struct
 multidimensional_newton_options_t
@@ -1007,6 +1029,7 @@ multidimensional_newton_options_t
     max_iter = 100;
         std::function <bool (
           std::array <Value, Size> const&
+        , std::array <Value, Size> const&
         , std::array <Value, Size> const&
         , std::array <Value, Size> const&
     )>
@@ -1022,7 +1045,7 @@ multidimensional_newton_options_t
         , info_tag_t InfoTag = info::tag::none
     >
     requires
-           automatic_differentiation::dual_value_type <Value>
+           std::floating_point <Value>
         && std::convertible_to <
               std::invoke_result_t <
                   Function&
@@ -1066,7 +1089,10 @@ newton (
     > {};
 
         auto
-    past = std::array <dual_type, Size> {};
+    before_previous = vector_type {};
+    before_previous.fill (std::numeric_limits <Value>::infinity ());
+        auto
+    previous = before_previous;
         auto
     current = std::array <dual_type, Size> {};
 
@@ -1118,7 +1144,8 @@ newton (
         {
             info_data.convergence.push_back ({ detail::values (current), detail::values (f_df), jacobian});
         }
-        past = current;
+        before_previous = previous;
+        previous = detail::values (current);
         if (not detail::solve_linear_system (jacobian, delta))
         {
             if constexpr (need_info)
@@ -1140,7 +1167,12 @@ newton (
         current_value = detail::values (current);
             auto const
         current_f = detail::values (f_df);
-        if (options.converged (current_value, detail::values (past), current_f))
+        if (options.converged (
+              current_value
+            , previous
+            , before_previous
+            , current_f
+        ))
         {
             if constexpr (need_info)
             {
@@ -1168,7 +1200,7 @@ newton (
           std::size_t Size
         , class Function
         , class Jacobian
-        , class Value
+        , std::floating_point Value
         , info_tag_t InfoTag = info::tag::none
     >
     requires (
@@ -1212,9 +1244,12 @@ newton (
         , vector_type
     > {};
 
-        vector_type
-    past;
-        vector_type
+        auto
+    before_previous = vector_type {};
+    before_previous.fill (std::numeric_limits <Value>::infinity ());
+        auto
+    previous = before_previous;
+        auto
     current = initial_guess;
     for (int i = 0; i < options.max_iter; ++i)
     {
@@ -1260,7 +1295,8 @@ newton (
                 throw;
             }
         }
-        past = current;
+        before_previous = previous;
+        previous = current;
             auto
         delta = vector_type {};
         for (std::size_t k = 0; k < Size; ++k)
@@ -1290,7 +1326,7 @@ newton (
         {
             info_data.convergence.push_back ({current, f, j});
         }
-        if (options.converged (current, past, f))
+        if (options.converged (current, previous, before_previous, f))
         {
             if constexpr (need_info)
             {

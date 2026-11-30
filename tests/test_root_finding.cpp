@@ -73,9 +73,9 @@ f4 = [](double) { return 1.; };
 df4 = [](double) { throw int {}; return 1.; };
 
     bool
-cvg1 (double curr, double old, double f)
+cvg1 (double current, double previous, double, double f)
 {
-    return f == 0 || fabs (curr - old) < 1e-12;
+    return f == 0 || fabs (current - previous) < 1e-12;
 }
 // The methods call the function (and the derivative or the Jacobian) several
 // times, so as an lvalue: a function callable only as an rvalue is rejected,
@@ -113,7 +113,8 @@ minus_one_t
         auto
     operator () (auto const& x) const
     {
-        return x - 1.;
+        // Of the type of x (an int keeps a float a float).
+        return x - 1;
     }
 };
 
@@ -169,6 +170,56 @@ static_assert (
 );
 static_assert (newton_accepts <lvalue_only_t <minus_one_t>>);
 static_assert (not newton_accepts <rvalue_only_t <minus_one_t>>);
+// The values are floating-point numbers: the default convergence tests use
+// std::numeric_limits, which the duals don't specialize (their epsilon is
+// zero: the test was never met).
+    struct
+one_t
+{
+        auto
+    operator () (auto const& x) const
+    {
+        return std::remove_cvref_t <decltype (x)> { 1 };
+    }
+};
+
+    template <class V>
+    concept
+newton_with_derivative_accepts_value = requires (V v)
+{
+    newton (minus_one_t {}, one_t {}, v);
+};
+    template <class V>
+    concept
+newton_accepts_value = requires (V v)
+{
+    newton (minus_one_t {}, v);
+};
+    template <class V>
+    concept
+multidimensional_newton_accepts_value = requires (V v)
+{
+    newton (identity_t {}, std::array { v, v });
+};
+static_assert (newton_with_derivative_accepts_value <double>);
+static_assert (newton_with_derivative_accepts_value <float>);
+static_assert (
+    not newton_with_derivative_accepts_value <
+        calculisto::automatic_differentiation::dual_t <1>
+    >
+);
+static_assert (newton_accepts_value <double>);
+static_assert (newton_accepts_value <float>);
+static_assert (
+    not newton_accepts_value <calculisto::automatic_differentiation::dual_t <1>>
+);
+static_assert (multidimensional_newton_accepts_value <double>);
+static_assert (
+    not multidimensional_newton_accepts_value <
+        calculisto::automatic_differentiation::dual_t <1>
+    >
+);
+
 // With automatic differentiation, the function is called with a dual: one
 // taking only a double is rejected, one taking only a dual is accepted.
     struct
@@ -218,9 +269,135 @@ static_assert (
     not multidimensional_newton_accepts <rvalue_only_t <identity_t>>
 );
 
+// The default convergence tests, at their boundaries (dyadic values: every
+// difference is exact). For a double, epsilon is 2^-52 and sqrt (epsilon)
+// 2^-26.
+TEST_CASE("Newton's default convergence test")
+{
+        constexpr auto
+    infinity = std::numeric_limits <double>::infinity ();
+        auto const
+    converged = [] (double current, double previous, double before, double f)
+    {
+        return newton_default_converged (current, previous, before, f);
+    };
+    SUBCASE("f is zero")
+    {
+        CHECK(converged (1., 2., infinity, 0.));
+    }
+    SUBCASE("a step of at most epsilon")
+    {
+        CHECK(converged (1., 1. + 0x1p-52, infinity, 1.));
+        CHECK(not converged (1., 1. + 0x1p-51, infinity, 1.));
+        CHECK(converged (1., 1., infinity, 1.));
+    }
+    SUBCASE("a step no longer shrinking")
+    {
+        // At most sqrt (epsilon), and not shorter than the previous one.
+        CHECK(converged (1., 1. + 0x1p-26, 1. + 0x1p-25, 1.));
+        CHECK(converged (1., 1. + 0x1p-26, 1. + 0x1p-26 + 0x1p-27, 1.));
+        // Shrinking.
+        CHECK(not converged (1., 1. + 0x1p-26, 1. + 0x1p-26 + 0x1p-25, 1.));
+        // Larger than sqrt (epsilon).
+        CHECK(not converged (1., 1. + 0x1p-26 + 0x1p-50, 1., 1.));
+        // The first step: there is no previous one.
+        CHECK(not converged (1., 1. + 0x1p-30, infinity, 1.));
+    }
+    SUBCASE("relative to current")
+    {
+        CHECK(converged (4., 4. + 0x1p-50, infinity, 1.));
+        CHECK(not converged (4., 4. + 0x1p-49, infinity, 1.));
+        CHECK(converged (4., 4. + 0x1p-24, 4., 1.));
+        CHECK(not converged (4., 4. + 0x1p-23, 4., 1.));
+    }
+    SUBCASE("multidimensional")
+    {
+            using
+        vector = std::array <double, 2>;
+            auto const
+        converged_2 = [] (
+              vector const& current
+            , vector const& previous
+            , vector const& before
+            , vector const& f
+        ){
+            return default_multidimensional_newton_convergence_test (
+                  current
+                , previous
+                , before
+                , f
+            );
+        };
+            auto const
+        infinities = vector { infinity, infinity };
+            auto const
+        one = vector { 1., 0. };
+            auto const
+        nonzero = vector { 0., 1. };
+        CHECK(converged_2 (one, { 2., 0. }, infinities, { 0., 0. }));
+        CHECK(not converged_2 (one, { 2., 0. }, infinities, nonzero));
+        CHECK(converged_2 (one, { 1., 0x1p-52 }, infinities, nonzero));
+        CHECK(not converged_2 (one, { 1., 0x1p-51 }, infinities, nonzero));
+        CHECK(converged_2 (one, { 1., 0x1p-26 }, { 1., 0x1p-25 }, nonzero));
+        CHECK(not converged_2 (
+              one
+            , { 1., 0x1p-26 }
+            , { 1., 0x1p-26 + 0x1p-25 }
+            , nonzero
+        ));
+        CHECK(not converged_2 (one, { 1., 0x1p-26 + 0x1p-50 }, one, nonzero));
+        CHECK(not converged_2 (one, { 1., 0x1p-30 }, infinities, nonzero));
+        // The norm of the step, not its components: 3 and 4 times 2^-28
+        // make 5 times 2^-28, more than 2^-26.
+        CHECK(not converged_2 (
+              one
+            , { 1. + 3 * 0x1p-28, 4 * 0x1p-28 }
+            , one
+            , nonzero
+        ));
+    }
+}
 // -----------------------------------------------------------------------------
 TEST_CASE("Newton")
 {
+    // The rounding of exp x - c makes the iterates cycle 3 ulps apart: the
+    // previous default test (a relative step below epsilon) was never met.
+    // The default test stops when the step no longer shrinks.
+    SUBCASE("newton converges despite the rounding of f")
+    {
+            volatile double
+        opaque = 0x1.82d0e56041893p+0;
+            double const
+        c = opaque;
+            auto const
+        [ x, info ] = newton (
+              [=] (auto const& y) { return exp (y) - c; }
+            , [] (double y) { return exp (y); }
+            , 0.
+            , {}
+            , info::evaluations
+        );
+        CHECK(info.converged);
+        CHECK(
+               fabs (x - std::log (c))
+            <= 4 * std::numeric_limits <double>::epsilon () * std::log (c)
+        );
+    }
+    // x^3 - 2x + 2 from 0: the iterates are 0, 1, 0, 1... The steps don't
+    // shrink, but they are not small: it isn't converged.
+    SUBCASE("newton doesn't stop on a cycle")
+    {
+            auto const
+        [ x, info ] = newton (
+              [] (auto const& y) { return y * y * y - 2. * y + 2.; }
+            , [] (double y) { return 3. * y * y - 2.; }
+            , 0.
+            , {}
+            , info::evaluations
+        );
+        CHECK(not info.converged);
+        CHECK(info.evaluation_count == 100);
+    }
     SUBCASE("newton")
     {
             auto
@@ -336,12 +513,6 @@ TEST_CASE("Newton")
         CHECK(info.derivative_threw);
         CHECK(info.evaluation_count == 1);
     }
-    SUBCASE("Use alternative convergence predicate")
-    {
-            auto
-        r = newton (f1, df1, 1.0, { .converged = make_newton_simple_converged (1e-8) });
-        CHECK(r == doctest::Approx { target1 });
-    }
 }
 // -----------------------------------------------------------------------------
 // There are no duals of integers: an integer initial guess is rejected by the
@@ -377,6 +548,42 @@ static_assert (
 
 TEST_CASE("Newton with automatic differenciation")
 {
+    // The rounding of exp x - c makes the iterates cycle 3 ulps apart: the
+    // previous default test (a relative step below epsilon) was never met.
+    // The default test stops when the step no longer shrinks.
+    SUBCASE("newton converges despite the rounding of f")
+    {
+            volatile double
+        opaque = 0x1.82d0e56041893p+0;
+            double const
+        c = opaque;
+            auto const
+        [ x, info ] = newton (
+              [=] (auto const& y) { return exp (y) - c; }
+            , 0.
+            , {}
+            , info::evaluations
+        );
+        CHECK(info.converged);
+        CHECK(
+               fabs (x - std::log (c))
+            <= 4 * std::numeric_limits <double>::epsilon () * std::log (c)
+        );
+    }
+    // x^3 - 2x + 2 from 0: the iterates are 0, 1, 0, 1... The steps don't
+    // shrink, but they are not small: it isn't converged.
+    SUBCASE("newton doesn't stop on a cycle")
+    {
+            auto const
+        [ x, info ] = newton (
+              [] (auto const& y) { return y * y * y - 2. * y + 2.; }
+            , 0.
+            , {}
+            , info::evaluations
+        );
+        CHECK(not info.converged);
+        CHECK(info.evaluation_count == 100);
+    }
     SUBCASE("newton with a function of a dual only")
     {
         CHECK(newton (dual_only_t {}, 3.) == 1.);
@@ -473,12 +680,6 @@ TEST_CASE("Newton with automatic differenciation")
         CHECK(!info.converged);
         CHECK(info.function_threw);
         CHECK(info.evaluation_count == 1);
-    }
-    SUBCASE("Use alternative convergence predicate")
-    {
-            auto
-        r = newton (f1, 1.0, { .converged = make_newton_simple_converged (1e-8) });
-        CHECK(r == doctest::Approx { target1 });
     }
 }
 // -----------------------------------------------------------------------------
@@ -834,6 +1035,38 @@ TEST_CASE("Brent")
 // -----------------------------------------------------------------------------
 TEST_CASE("Multidimensional Newton with automatic differenciation")
 {
+    // As in one dimension, the rounding of f made the iterates cycle, and the
+    // previous default test was never met.
+    SUBCASE("newton converges despite the rounding of f")
+    {
+            volatile double
+        opaque_c = 0x1.883126e978d5p+0;
+            volatile double
+        opaque_d = 0x1.82de00d1b7176p+0;
+            double const
+        c = opaque_c;
+            double const
+        d = opaque_d;
+            auto const
+        [ x, info ] = newton (
+              [=] <class T> (std::array <T, 2> const& y)
+              {
+                  return std::array { exp (y[0]) - c, exp (y[1]) - d };
+              }
+            , std::array { 0., 0. }
+            , {}
+            , info::evaluations
+        );
+        CHECK(info.converged);
+        CHECK(
+               fabs (x[0] - std::log (c))
+            <= 4 * std::numeric_limits <double>::epsilon () * std::log (c)
+        );
+        CHECK(
+               fabs (x[1] - std::log (d))
+            <= 4 * std::numeric_limits <double>::epsilon () * std::log (d)
+        );
+    }
         auto
     mf = [] <class T> (std::array <T, 2> const& x)
     {
@@ -1047,18 +1280,51 @@ TEST_CASE("Multidimensional Newton with automatic differenciation")
         CHECK(!info.converged);
         CHECK(info.function_threw);
     }
-    SUBCASE("Use alternative convergence predicate")
-    {
-            auto
-        r = newton (f1, 1.0, { .converged = make_newton_simple_converged (1e-8) });
-        CHECK(r == doctest::Approx { target1 });
-    }
     #endif
 
 }
 // -----------------------------------------------------------------------------
 TEST_CASE("Multidimensional Newton with jacobian")
 {
+    // As in one dimension, the rounding of f made the iterates cycle, and the
+    // previous default test was never met.
+    SUBCASE("newton converges despite the rounding of f")
+    {
+            volatile double
+        opaque_c = 0x1.883126e978d5p+0;
+            volatile double
+        opaque_d = 0x1.82de00d1b7176p+0;
+            double const
+        c = opaque_c;
+            double const
+        d = opaque_d;
+            auto const
+        [ x, info ] = newton (
+              [=] <class T> (std::array <T, 2> const& y)
+              {
+                  return std::array { exp (y[0]) - c, exp (y[1]) - d };
+              }
+            , [] (std::array <double, 2> const& y)
+              {
+                  return jacobian_t <double, 2> {{
+                        { exp (y[0]), 0. }
+                      , { 0., exp (y[1]) }
+                  }};
+              }
+            , std::array { 0., 0. }
+            , {}
+            , info::evaluations
+        );
+        CHECK(info.converged);
+        CHECK(
+               fabs (x[0] - std::log (c))
+            <= 4 * std::numeric_limits <double>::epsilon () * std::log (c)
+        );
+        CHECK(
+               fabs (x[1] - std::log (d))
+            <= 4 * std::numeric_limits <double>::epsilon () * std::log (d)
+        );
+    }
         auto
     mf1 = [] <class T> (std::array <T, 2> const& x)
     {
@@ -1139,11 +1405,15 @@ TEST_CASE("Multidimensional Newton with jacobian")
         auto
     custom_cvg = [](
           std::array <double, 2> const& current
-        , std::array <double, 2> const& past
+        , std::array <double, 2> const& previous
+        , std::array <double, 2> const&
         , std::array <double, 2> const& result
     ){
             auto const
-        change = std::hypot (past[0] - current[0], past[1] - current[1]);
+        change = std::hypot (
+              previous[0] - current[0]
+            , previous[1] - current[1]
+        );
             auto const
         relative_change = change / std::hypot (current[0], current[1]);
         return
@@ -1336,12 +1606,6 @@ TEST_CASE("Multidimensional Newton with jacobian")
         [ result, info ] = newton (f3, 1.0, {}, info::evaluations);
         CHECK(!info.converged);
         CHECK(info.function_threw);
-    }
-    SUBCASE("Use alternative convergence predicate")
-    {
-            auto
-        r = newton (f1, 1.0, { .converged = make_newton_simple_converged (1e-8) });
-        CHECK(r == doctest::Approx { target1 });
     }
     #endif
 
