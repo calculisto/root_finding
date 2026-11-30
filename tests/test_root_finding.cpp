@@ -169,6 +169,30 @@ static_assert (
 );
 static_assert (newton_accepts <lvalue_only_t <minus_one_t>>);
 static_assert (not newton_accepts <rvalue_only_t <minus_one_t>>);
+// With automatic differentiation, the function is called with a dual: one
+// taking only a double is rejected, one taking only a dual is accepted.
+    struct
+double_only_t
+{
+        double
+    operator () (double x) const
+    {
+        return x - 1.;
+    }
+};
+
+    struct
+dual_only_t
+{
+        calculisto::automatic_differentiation::dual_t <1>
+    operator () (calculisto::automatic_differentiation::dual_t <1> const& x)
+        const
+    {
+        return x - 1.;
+    }
+};
+static_assert (not newton_accepts <double_only_t>);
+static_assert (newton_accepts <dual_only_t>);
 static_assert (
     multidimensional_newton_with_jacobian_accepts <
           lvalue_only_t <identity_t>
@@ -353,6 +377,10 @@ static_assert (
 
 TEST_CASE("Newton with automatic differenciation")
 {
+    SUBCASE("newton with a function of a dual only")
+    {
+        CHECK(newton (dual_only_t {}, 3.) == 1.);
+    }
     SUBCASE("newton")
     {
             auto

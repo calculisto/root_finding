@@ -368,31 +368,32 @@ newton (
 }
 
 //------------------------------------------------------------------------------
-// Newton method with automatic differenciation
+// Newton method with automatic differentiation: the function is called with
+// a dual_t <1, Value>, and gives a dual_t <1, Value> (the value and the
+// derivative).
     template <
           class Function
         , class Value
         , info_tag_t InfoTag = info::tag::none
-        , class FunctionResult = std::invoke_result_t <Function&, Value const&>
-        , class DerivativeResult = FunctionResult
-        , class Derivative = Function
     >
     requires
            automatic_differentiation::dual_value_type <Value>
-        && std::invocable <Function&, Value const&>
+        && std::convertible_to <
+              std::invoke_result_t <
+                  Function&
+                , automatic_differentiation::dual_t <1, Value> const&
+              >
+            , automatic_differentiation::dual_t <1, Value>
+           >
         && requires (Value& v) { v -= v / v; }
     auto
 newton (
       Function&&       function
     , Value const&     initial_guess
-    , newton_options_t <Value, FunctionResult, DerivativeResult> const& options = {}
+    , newton_options_t <Value, Value, Value> const& options = {}
     ,   [[maybe_unused]]
       info_t <InfoTag> info = info::none
 ){
-    static_assert (
-          std::same_as <FunctionResult, Value>
-        , "automatic differentiation requires this"
-    );
         constexpr static auto
     need_info_evaluations = InfoTag == info::tag::evaluations;
         constexpr static auto
@@ -405,8 +406,8 @@ newton (
     info_data = info::data::select_t <
           NewtonTag
         , InfoTag
-        , FunctionResult
-        , DerivativeResult
+        , Value
+        , Value
         , Value
     > {};
 
