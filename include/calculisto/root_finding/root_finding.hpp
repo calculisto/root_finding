@@ -237,12 +237,13 @@ info::data
         , class Derivative
         , class Value
         , info_tag_t InfoTag = info::tag::none
-        , class FunctionResult = std::invoke_result_t <Function, Value>
-        , class DerivativeResult = std::invoke_result_t <Derivative, Value>
+        , class FunctionResult = std::invoke_result_t <Function&, Value const&>
+        , class DerivativeResult
+              = std::invoke_result_t <Derivative&, Value const&>
     >
     requires
-           std::invocable <Function, Value>
-        && std::invocable <Derivative, Value>
+           std::invocable <Function&, Value const&>
+        && std::invocable <Derivative&, Value const&>
         && requires (
               Value& v
             , FunctionResult const& f
@@ -290,7 +291,7 @@ newton (
         }
         try
         {
-            f = std::forward <Function> (function) (current);
+            f = function (current);
         }
         catch (...)
         {
@@ -309,7 +310,7 @@ newton (
         df = DerivativeResult {};
         try
         {
-            df = std::forward <Derivative> (derivative) (current);
+            df = derivative (current);
         }
         catch (...)
         {
@@ -372,13 +373,13 @@ newton (
           class Function
         , class Value
         , info_tag_t InfoTag = info::tag::none
-        , class FunctionResult = std::invoke_result_t <Function, Value>
+        , class FunctionResult = std::invoke_result_t <Function&, Value const&>
         , class DerivativeResult = FunctionResult
         , class Derivative = Function
     >
     requires
            automatic_differentiation::dual_value_type <Value>
-        && std::invocable <Function, Value>
+        && std::invocable <Function&, Value const&>
         && requires (Value& v) { v -= v / v; }
     auto
 newton (
@@ -429,7 +430,7 @@ newton (
         }
         try
         {
-            f_df = std::forward <Function> (function) (current);
+            f_df = function (current);
         }
         catch (...)
         {
@@ -1023,7 +1024,7 @@ multidimensional_newton_options_t
            automatic_differentiation::dual_value_type <Value>
         && std::convertible_to <
               std::invoke_result_t <
-                  Function
+                  Function&
                 , std::array <
                       automatic_differentiation::dual_t <Size, Value>
                     , Size
@@ -1089,7 +1090,7 @@ newton (
         }
         try
         {
-            f_df = std::forward <Function> (function) (current);
+            f_df = function (current);
         }
         catch (...)
         {
@@ -1171,11 +1172,11 @@ newton (
     >
     requires (
            std::convertible_to <
-              std::invoke_result_t <Function, std::array <Value, Size> const&>
+              std::invoke_result_t <Function&, std::array <Value, Size> const&>
             , std::array <Value, Size>
            >
         && std::convertible_to <
-              std::invoke_result_t <Jacobian, std::array <Value, Size> const&>
+              std::invoke_result_t <Jacobian&, std::array <Value, Size> const&>
             , jacobian_t <Value, Size>
            >
     )
@@ -1224,7 +1225,7 @@ newton (
         }
         try
         {
-            f = std::forward <Function> (function) (current);
+            f = function (current);
         }
         catch (...)
         {
@@ -1243,7 +1244,7 @@ newton (
         j = matrix_type {};
         try
         {
-            j = std::forward <Jacobian> (jacobian) (current);
+            j = jacobian (current);
         }
         catch (...)
         {

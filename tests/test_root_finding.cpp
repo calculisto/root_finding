@@ -77,6 +77,123 @@ cvg1 (double curr, double old, double f)
 {
     return f == 0 || fabs (curr - old) < 1e-12;
 }
+// The methods call the function (and the derivative or the Jacobian) several
+// times, so as an lvalue: a function callable only as an rvalue is rejected,
+// one callable only as a non-const lvalue is accepted, even when passed as an
+// rvalue.
+    template <class F>
+    struct
+lvalue_only_t
+{
+        F
+    f;
+        auto
+    operator () (auto const& x) &
+    {
+        return f (x);
+    }
+};
+
+    template <class F>
+    struct
+rvalue_only_t
+{
+        F
+    f;
+        auto
+    operator () (auto const& x) &&
+    {
+        return f (x);
+    }
+};
+
+    struct
+minus_one_t
+{
+        auto
+    operator () (auto const& x) const
+    {
+        return x - 1.;
+    }
+};
+
+    struct
+identity_t
+{
+        auto
+    operator () (auto const& x) const
+    {
+        return x;
+    }
+};
+
+    struct
+unit_jacobian_t
+{
+        auto
+    operator () (auto const&) const
+    {
+        return jacobian_t <double, 2> {{{ 1., 0. }, { 0., 1. }}};
+    }
+};
+
+    template <class F>
+    concept
+newton_with_derivative_accepts = requires (F f)
+{
+    newton (std::move (f), std::move (f), 1.);
+};
+    template <class F>
+    concept
+newton_accepts = requires (F f)
+{
+    newton (std::move (f), 1.);
+};
+    template <class F, class J>
+    concept
+multidimensional_newton_with_jacobian_accepts = requires (F f, J j)
+{
+    newton (std::move (f), std::move (j), std::array { 1., 1. });
+};
+    template <class F>
+    concept
+multidimensional_newton_accepts = requires (F f)
+{
+    newton (std::move (f), std::array { 1., 1. });
+};
+static_assert (
+    newton_with_derivative_accepts <lvalue_only_t <minus_one_t>>
+);
+static_assert (
+    not newton_with_derivative_accepts <rvalue_only_t <minus_one_t>>
+);
+static_assert (newton_accepts <lvalue_only_t <minus_one_t>>);
+static_assert (not newton_accepts <rvalue_only_t <minus_one_t>>);
+static_assert (
+    multidimensional_newton_with_jacobian_accepts <
+          lvalue_only_t <identity_t>
+        , lvalue_only_t <unit_jacobian_t>
+    >
+);
+static_assert (
+    not multidimensional_newton_with_jacobian_accepts <
+          rvalue_only_t <identity_t>
+        , unit_jacobian_t
+    >
+);
+static_assert (
+    not multidimensional_newton_with_jacobian_accepts <
+          identity_t
+        , rvalue_only_t <unit_jacobian_t>
+    >
+);
+static_assert (
+    multidimensional_newton_accepts <lvalue_only_t <identity_t>>
+);
+static_assert (
+    not multidimensional_newton_accepts <rvalue_only_t <identity_t>>
+);
+
 // -----------------------------------------------------------------------------
 TEST_CASE("Newton")
 {
