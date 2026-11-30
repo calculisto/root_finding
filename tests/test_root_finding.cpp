@@ -8,6 +8,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <vector>
     using std::cos, std::sin, std::pow, std::exp, std::atan, std::fabs;
 
     namespace
@@ -583,6 +584,28 @@ TEST_CASE("Newton with automatic differenciation")
         );
         CHECK(not info.converged);
         CHECK(info.evaluation_count == 100);
+    }
+    // The function is called with an independent variable: its derivative
+    // stays 1 from one iterate to the next.
+    SUBCASE("newton calls the function with a derivative of 1")
+    {
+            auto
+        derivatives = std::vector <double> {};
+            auto const
+        x = newton (
+              [&] (auto const& y)
+              {
+                  derivatives.push_back (y.differentials[0]);
+                  return f1 (y);
+              }
+            , 1.
+        );
+        CHECK(x == doctest::Approx { target1 });
+        CHECK(derivatives.size () > 1);
+        CHECK(std::ranges::all_of (
+              derivatives
+            , [] (double d) { return d == 1; }
+        ));
     }
     SUBCASE("newton with a function of a dual only")
     {

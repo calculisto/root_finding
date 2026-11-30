@@ -480,9 +480,6 @@ newton (
         before_previous = previous;
         previous = current.value;
         current -= f / df;
-        // FIXME: needed?
-        current.differentials[0] = 1;
-
         outcome.add_iteration (current.value, f, df);
         if (options.converged (current.value, previous, before_previous, f))
         {
