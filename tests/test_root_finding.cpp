@@ -35,7 +35,8 @@ StringMaker <Range>
             element_type = std::remove_cvref_t <decltype (element)>;
             if constexpr (std::ranges::range <element_type>)
             {
-                result += StringMaker <element_type>::convert (element).c_str ();
+                result
+                    += StringMaker <element_type>::convert (element).c_str ();
             }
             else
             {
@@ -50,28 +51,28 @@ StringMaker <Range>
 }
 
     auto
-f1 = [](auto x){ return cos (x) - pow (x, 3.0); };
+f1 = [] (auto x) { return cos (x) - pow (x, 3.0); };
     auto
-df1 = [](double x){ return -sin (x) - 3 * pow (x, 2.0); };
+df1 = [] (double x) { return -sin (x) - 3 * pow (x, 2.0); };
     auto const
 target1 = 0.8654740331016144466206859011862287477929;
 
     auto
-f2 = [](auto x){ return cos (x) - x; };
+f2 = [] (auto x) { return cos (x) - x; };
     auto
-df2 = [](double x){ return -sin (x) - 1; };
+df2 = [] (double x) { return -sin (x) - 1; };
     auto const
 target2 = 0.7390851332151606416553120876738734040134 ;
 
     auto
 f3 = [] <class T> (T) -> T { throw int {}; };
     auto
-df3 = [](double) { return 0; };
+df3 = [] (double) { return 0; };
 
     auto
-f4 = [](double) { return 1.; };
+f4 = [] (double) { return 1.; };
     auto
-df4 = [](double) { throw int {}; return 1.; };
+df4 = [] (double) { throw int {}; return 1.; };
 
     bool
 cvg1 (double current, double previous, double, double f)
@@ -418,7 +419,7 @@ TEST_CASE("Newton")
     SUBCASE("newton, throws if zero derivative")
     {
         CHECK_THROWS_AS(
-              newton (f1, [](auto){ return 0.0; }, 1.0)
+              newton (f1, [] (auto) { return 0.0; }, 1.0)
             , newton_zero_derivative_e
         );
     }
@@ -472,7 +473,13 @@ TEST_CASE("Newton")
     SUBCASE("newton, with info (convergence)")
     {
             auto const
-        [ result, info ] = newton (f1, df1, 1.0, { /*default options*/ }, info::convergence);
+        [ result, info ] = newton (
+              f1
+            , df1
+            , 1.0
+            , { /*default options*/ }
+            , info::convergence
+        );
         CHECK(info.convergence.size () > 1);
         for (auto&& [v, f ,df]: info.convergence)
         {
@@ -482,7 +489,13 @@ TEST_CASE("Newton")
     SUBCASE("newton, with info convergence does not throw no_convergence_e!")
     {
             auto const
-        [ result, info ] = newton (f1, df1, 1.0, { .max_iter = 3 }, info::convergence);
+        [ result, info ] = newton (
+              f1
+            , df1
+            , 1.0
+            , { .max_iter = 3 }
+            , info::convergence
+        );
         CHECK(info.convergence.size () == 3);
         CHECK(info.converged == false);
         for (auto&& [v, f ,df]: info.convergence)
@@ -493,8 +506,14 @@ TEST_CASE("Newton")
     SUBCASE("In fact, with any info, never throw")
     {
             auto const
-        [ result, info ] = newton (f1, [](auto){ return 0.0; }, 1.0, {}, info::evaluations);
-        CHECK(!info.converged);
+        [ result, info ] = newton (
+              f1
+            , [] (auto) { return 0.0; }
+            , 1.0
+            , {}
+            , info::evaluations
+        );
+        CHECK(not info.converged);
         CHECK(info.zero_derivative);
         CHECK(info.evaluation_count == 1);
     }
@@ -502,7 +521,7 @@ TEST_CASE("Newton")
     {
             auto const
         [ result, info ] = newton (f3, df3, 1.0, {}, info::evaluations);
-        CHECK(!info.converged);
+        CHECK(not info.converged);
         CHECK(info.function_threw);
         CHECK(info.evaluation_count == 1);
     }
@@ -510,7 +529,7 @@ TEST_CASE("Newton")
     {
             auto const
         [ result, info ] = newton (f4, df4, 1.0, {}, info::evaluations);
-        CHECK(!info.converged);
+        CHECK(not info.converged);
         CHECK(info.derivative_threw);
         CHECK(info.evaluation_count == 1);
     }
@@ -547,7 +566,7 @@ static_assert (
     not multidimensional_newton_with_automatic_differentiation_accepts <int>
 );
 
-TEST_CASE("Newton with automatic differenciation")
+TEST_CASE("Newton with automatic differentiation")
 {
     // The rounding of exp x - c makes the iterates cycle 3 ulps apart: the
     // previous default test (a relative step below epsilon) was never met.
@@ -630,7 +649,7 @@ TEST_CASE("Newton with automatic differenciation")
     SUBCASE("newton, throws if zero derivative")
     {
         CHECK_THROWS_AS(
-              newton (f1, [](auto){ return 0.0; }, 1.0)
+              newton (f1, [] (auto) { return 0.0; }, 1.0)
             , newton_zero_derivative_e
         );
     }
@@ -678,7 +697,12 @@ TEST_CASE("Newton with automatic differenciation")
     SUBCASE("newton, with info (convergence)")
     {
             auto const
-        [ result, info ] = newton (f1, 1.0, { /*default options*/ }, info::convergence);
+        [ result, info ] = newton (
+              f1
+            , 1.0
+            , { /*default options*/ }
+            , info::convergence
+        );
         CHECK(info.convergence.size () > 1);
         for (auto&& [v, f ,df]: info.convergence)
         {
@@ -688,7 +712,12 @@ TEST_CASE("Newton with automatic differenciation")
     SUBCASE("newton, with info convergence does not throw no_convergence_e!")
     {
             auto const
-        [ result, info ] = newton (f1, 1.0, { .max_iter = 3 }, info::convergence);
+        [ result, info ] = newton (
+              f1
+            , 1.0
+            , { .max_iter = 3 }
+            , info::convergence
+        );
         CHECK(info.convergence.size () == 3);
         CHECK(info.converged == false);
         for (auto&& [v, f ,df]: info.convergence)
@@ -700,7 +729,7 @@ TEST_CASE("Newton with automatic differenciation")
     {
             auto const
         [ result, info ] = newton (f3, 1.0, {}, info::evaluations);
-        CHECK(!info.converged);
+        CHECK(not info.converged);
         CHECK(info.function_threw);
         CHECK(info.evaluation_count == 1);
     }
@@ -1056,7 +1085,7 @@ TEST_CASE("Brent")
     }
 }
 // -----------------------------------------------------------------------------
-TEST_CASE("Multidimensional Newton with automatic differenciation")
+TEST_CASE("Multidimensional Newton with automatic differentiation")
 {
     // As in one dimension, the rounding of f made the iterates cycle, and the
     // previous default test was never met.
@@ -1095,12 +1124,14 @@ TEST_CASE("Multidimensional Newton with automatic differenciation")
     {
             auto
         r = std::array <T, 2> {};
-            const auto&
+            auto const&
         b = x[0];
-            const auto&
+            auto const&
         h = x[1];
-        r[0] = 2272000 / h / b + 2 * b + 5 + (h + b + 10) * (-2272000 / h / b / b + 2);
-        r[1] = 2272000 / h / b + 2 * b + 5 - (h + b + 10) * (2272000 / h / h / b);
+        r[0] = 2272000 / h / b + 2 * b + 5
+             + (h + b + 10) * (-2272000 / h / b / b + 2);
+        r[1] = 2272000 / h / b + 2 * b + 5
+             - (h + b + 10) * (2272000 / h / h / b);
         return r;
     };
         auto
@@ -1108,9 +1139,9 @@ TEST_CASE("Multidimensional Newton with automatic differenciation")
     {
             auto
         r = std::array <T, 2> {};
-            const auto&
+            auto const&
         X = x[0];
-            const auto&
+            auto const&
         Y = x[1];
             constexpr auto
         a = 1.;
@@ -1122,13 +1153,13 @@ TEST_CASE("Multidimensional Newton with automatic differenciation")
     };
     SUBCASE("newton")
     {
-            const auto
+            auto const
         x0 = std::array { 100., 100. };
             auto
         r = newton <2> (mf, x0);
         CHECK(r[0] == doctest::Approx { 65.67176514794734 }.epsilon (1e-14));
         CHECK(r[1] == doctest::Approx { 138.56848974267868 }.epsilon (1e-14));
-            const auto
+            auto const
         y0 = std::array { -10., -5. };
             auto
         s = newton <2> (mg, y0);
@@ -1361,9 +1392,9 @@ TEST_CASE("Multidimensional Newton with jacobian")
     {
             auto
         r = std::array <T, 2> {};
-            const auto&
+            auto const&
         b = x[0];
-            const auto&
+            auto const&
         h = x[1];
         r[0] = 2 * h + 4 * b + 25 - 2272000 / b / b - 10 * 2272000 / h / b / b;
         r[1] = 2 * b + 5 - 2272000 / h / h - 10 * 2272000 / h / h / b;
@@ -1374,9 +1405,9 @@ TEST_CASE("Multidimensional Newton with jacobian")
     {
             auto
         r = jacobian_t <T, 2> {};
-            const auto&
+            auto const&
         b = x[0];
-            const auto&
+            auto const&
         h = x[1];
         r[0][0] = 4 + 2 * 2272000 / b / b / b + 20 * 2272000 / (h * b * b * b);
         r[1][1] = 2 * 2272000 * (b + 10) / (h * h * h * b);
@@ -1389,9 +1420,9 @@ TEST_CASE("Multidimensional Newton with jacobian")
     {
             auto
         r = std::array <T, 2> {};
-            const auto&
+            auto const&
         X = x[0];
-            const auto&
+            auto const&
         Y = x[1];
             constexpr auto
         a = 1.;
@@ -1406,7 +1437,7 @@ TEST_CASE("Multidimensional Newton with jacobian")
     {
             auto
         r = jacobian_t <T, 2> {};
-            const auto&
+            auto const&
         X = x[0];
             constexpr auto
         a = 1.;
@@ -1418,7 +1449,7 @@ TEST_CASE("Multidimensional Newton with jacobian")
         r[1][0] = -2 * b * X;
         return r;
     };
-        const auto
+        auto const
     x0 = std::array { 100., 100. };
     SUBCASE("newton")
     {
@@ -1426,7 +1457,7 @@ TEST_CASE("Multidimensional Newton with jacobian")
         r = newton <2> (mf1, mj1, x0);
         CHECK(r[0] == doctest::Approx { 65.67176514794734 }.epsilon (1e-14));
         CHECK(r[1] == doctest::Approx { 138.56848974267868 }.epsilon (1e-14));
-            const auto
+            auto const
         y0 = std::array { -10., -5. };
             auto
         s = newton <2> (mf2, mj2, y0);
@@ -1434,7 +1465,7 @@ TEST_CASE("Multidimensional Newton with jacobian")
         CHECK(s[1] == doctest::Approx { 1 }.epsilon (1e-14));
     }
         auto
-    custom_cvg = [](
+    custom_cvg = [] (
           std::array <double, 2> const& current
         , std::array <double, 2> const& previous
         , std::array <double, 2> const&

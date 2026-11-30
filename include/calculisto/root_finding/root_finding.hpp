@@ -313,7 +313,13 @@ info::data
             , class Value
         >
         struct
-    select <NewtonTag, tag::convergence, FunctionResult, DerivativeResult, Value>
+    select <
+          NewtonTag
+        , tag::convergence
+        , FunctionResult
+        , DerivativeResult
+        , Value
+    >
     {
             using
         type = convergence_newton_t <
@@ -349,7 +355,8 @@ newton (
       Function&&       function
     , Derivative&&     derivative
     , Value const&     initial_guess
-    , newton_options_t <Value, FunctionResult, DerivativeResult> const& options = {}
+    , newton_options_t <Value, FunctionResult, DerivativeResult> const&
+          options = {}
     ,   [[maybe_unused]]
       info_t <InfoTag> info = info::none
 ){
@@ -465,9 +472,9 @@ newton (
         )){
             return outcome.result (current.value);
         }
-            const auto
+            auto const
         f = f_df.value;
-            const auto
+            auto const
         df = f_df.differentials[0];
         if (df == 0.)
         {
@@ -903,7 +910,13 @@ info::data
             , class Range
         >
         struct
-    select <MultidimensionalNewtonTag, tag::convergence, FunctionResult, DerivativeResult, Range>
+    select <
+          MultidimensionalNewtonTag
+        , tag::convergence
+        , FunctionResult
+        , DerivativeResult
+        , Range
+    >
     {
             using
         type = convergence_newton_t <
