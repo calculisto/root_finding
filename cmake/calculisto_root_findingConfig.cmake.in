@@ -1,0 +1,8 @@
+@PACKAGE_INIT@
+
+include (CMakeFindDependencyMacro)
+find_dependency (calculisto_automatic_differentiation 0.1)
+
+include ("${CMAKE_CURRENT_LIST_DIR}/calculisto_root_findingTargets.cmake")
+
+check_required_components (calculisto_root_finding)
