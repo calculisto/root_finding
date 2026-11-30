@@ -106,6 +106,97 @@ info
 
 } // namespace info
 
+    namespace
+detail
+{
+    // How a method ends. With info, it returns its result with the info,
+    // which notes why it stopped; without, it returns its result, or throws on
+    // a failure. A failure is noted by a function taking the info data.
+        template <info_tag_t InfoTag, class Data>
+        struct
+    outcome_t
+    {
+            Data
+        data {};
+
+        // One more evaluation of the function.
+            void
+        count ()
+        {
+            if constexpr (InfoTag == info::tag::evaluations)
+            {
+                ++data.evaluation_count;
+            }
+        }
+
+        // An iteration, with the convergence info.
+            void
+        add_iteration ([[maybe_unused]] auto const&... values)
+        {
+            if constexpr (InfoTag == info::tag::convergence)
+            {
+                data.convergence.push_back ({ values... });
+            }
+        }
+
+        // The result, with the info if requested.
+            auto
+        result (auto const& x) const
+        {
+            if constexpr (InfoTag == info::tag::none)
+            {
+                return x;
+            }
+            else
+            {
+                return std::pair { x, data };
+            }
+        }
+
+        // Calls call (). With info, an exception is noted by note and gives
+        // false, instead of going through.
+            bool
+        attempt (auto const& call, [[maybe_unused]] auto const& note)
+        {
+            if constexpr (InfoTag == info::tag::none)
+            {
+                call ();
+            }
+            else
+            {
+                try
+                {
+                    call ();
+                }
+                catch (...)
+                {
+                    data.converged = false;
+                    note (data);
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // A failure: with info, noted by note; without, exception is thrown.
+            void
+        fail (
+              [[maybe_unused]] auto const& note
+            , [[maybe_unused]] auto const& exception
+        ){
+            if constexpr (InfoTag == info::tag::none)
+            {
+                throw exception;
+            }
+            else
+            {
+                data.converged = false;
+                note (data);
+            }
+        }
+    };
+} // namespace detail
+
 //------------------------------------------------------------------------------
 // Newton method
     struct
@@ -262,23 +353,17 @@ newton (
     ,   [[maybe_unused]]
       info_t <InfoTag> info = info::none
 ){
-        constexpr static auto
-    need_info_evaluations = InfoTag == info::tag::evaluations;
-        constexpr static auto
-    need_info_convergence = InfoTag == info::tag::convergence;;
-        constexpr static auto
-    need_info = need_info_evaluations || need_info_convergence;
-
-        [[maybe_unused]]
         auto
-    info_data = info::data::select_t <
-          NewtonTag
-        , InfoTag
-        , FunctionResult
-        , DerivativeResult
-        , Value
+    outcome = detail::outcome_t <
+          InfoTag
+        , info::data::select_t <
+              NewtonTag
+            , InfoTag
+            , FunctionResult
+            , DerivativeResult
+            , Value
+          >
     > {};
-
         auto
     before_previous = std::numeric_limits <Value>::infinity ();
         auto
@@ -289,87 +374,40 @@ newton (
     {
             auto
         f = FunctionResult {};
-        if constexpr (need_info_evaluations)
-        {
-            ++info_data.evaluation_count;
-        }
-        try
-        {
-            f = function (current);
-        }
-        catch (...)
-        {
-            if constexpr (need_info)
-            {
-                info_data.converged = false;
-                info_data.function_threw = true;
-                return std::pair { current, info_data };
-            }
-            else
-            {
-                throw;
-            }
+        outcome.count ();
+        if (not outcome.attempt (
+              [&] { f = function (current); }
+            , [] (auto& data) { data.function_threw = true; }
+        )){
+            return outcome.result (current);
         }
             auto
         df = DerivativeResult {};
-        try
-        {
-            df = derivative (current);
-        }
-        catch (...)
-        {
-            if constexpr (need_info)
-            {
-                info_data.converged = false;
-                info_data.derivative_threw = true;
-                return std::pair { current, info_data };
-            }
-            else
-            {
-                throw;
-            }
+        if (not outcome.attempt (
+              [&] { df = derivative (current); }
+            , [] (auto& data) { data.derivative_threw = true; }
+        )){
+            return outcome.result (current);
         }
         if (df == 0.)
         {
-            if constexpr (need_info)
-            {
-                info_data.converged = false;
-                info_data.zero_derivative = true;
-                return std::pair { current, info_data };
-            }
-            else
-            {
-                throw newton_zero_derivative_e {};
-            }
+            outcome.fail (
+                  [] (auto& data) { data.zero_derivative = true; }
+                , newton_zero_derivative_e {}
+            );
+            return outcome.result (current);
         }
         before_previous = previous;
         previous = current;
         current -= f / df;
-        if constexpr (need_info_convergence)
-        {
-            info_data.convergence.push_back ({current, f, df});
-        }
+        outcome.add_iteration (current, f, df);
         if (options.converged (current, previous, before_previous, f))
         {
-            if constexpr (need_info)
-            {
-                return std::pair { current, info_data };
-            }
-            else
-            {
-                return current;
-            }
+            return outcome.result (current);
         }
     }
-    if constexpr (need_info)
-    {
-        info_data.converged = false;
-        return std::pair { current, info_data };
-    }
-    else
-    {
-        throw newton_no_convergence_e {};
-    }
+    outcome.fail ([] (auto&) {}, newton_no_convergence_e {});
+    return outcome.result (current);
 }
 
 //------------------------------------------------------------------------------
@@ -399,23 +437,11 @@ newton (
     ,   [[maybe_unused]]
       info_t <InfoTag> info = info::none
 ){
-        constexpr static auto
-    need_info_evaluations = InfoTag == info::tag::evaluations;
-        constexpr static auto
-    need_info_convergence = InfoTag == info::tag::convergence;;
-        constexpr static auto
-    need_info = need_info_evaluations || need_info_convergence;
-
-        [[maybe_unused]]
         auto
-    info_data = info::data::select_t <
-          NewtonTag
-        , InfoTag
-        , Value
-        , Value
-        , Value
+    outcome = detail::outcome_t <
+          InfoTag
+        , info::data::select_t <NewtonTag, InfoTag, Value, Value, Value>
     > {};
-
         using
     dual_type = automatic_differentiation::dual_t <1, Value>;
 
@@ -432,26 +458,12 @@ newton (
     {
             auto
         f_df = dual_type {};
-        if constexpr (need_info_evaluations)
-        {
-            ++info_data.evaluation_count;
-        }
-        try
-        {
-            f_df = function (current);
-        }
-        catch (...)
-        {
-            if constexpr (need_info)
-            {
-                info_data.converged = false;
-                info_data.function_threw = true;
-                return std::pair { current.value, info_data };
-            }
-            else
-            {
-                throw;
-            }
+        outcome.count ();
+        if (not outcome.attempt (
+              [&] { f_df = function (current); }
+            , [] (auto& data) { data.function_threw = true; }
+        )){
+            return outcome.result (current.value);
         }
             const auto
         f = f_df.value;
@@ -459,16 +471,11 @@ newton (
         df = f_df.differentials[0];
         if (df == 0.)
         {
-            if constexpr (need_info)
-            {
-                info_data.converged = false;
-                info_data.zero_derivative = true;
-                return std::pair { current.value, info_data };
-            }
-            else
-            {
-                throw newton_zero_derivative_e {};
-            }
+            outcome.fail (
+                  [] (auto& data) { data.zero_derivative = true; }
+                , newton_zero_derivative_e {}
+            );
+            return outcome.result (current.value);
         }
         before_previous = previous;
         previous = current.value;
@@ -476,31 +483,14 @@ newton (
         // FIXME: needed?
         current.differentials[0] = 1;
 
-        if constexpr (need_info_convergence)
-        {
-            info_data.convergence.push_back ({current.value, f, df});
-        }
+        outcome.add_iteration (current.value, f, df);
         if (options.converged (current.value, previous, before_previous, f))
         {
-            if constexpr (need_info)
-            {
-                return std::pair { current.value, info_data };
-            }
-            else
-            {
-                return current.value;
-            }
+            return outcome.result (current.value);
         }
     }
-    if constexpr (need_info)
-    {
-        info_data.converged = false;
-        return std::pair { current.value, info_data };
-    }
-    else
-    {
-        throw newton_no_convergence_e {};
-    }
+    outcome.fail ([] (auto&) {}, newton_no_convergence_e {});
+    return outcome.result (current.value);
 }
 
 //------------------------------------------------------------------------------
@@ -641,20 +631,10 @@ brent (
     ,   [[maybe_unused]]
       info_t <InfoTag> info = info::none
 ){
-        constexpr static auto
-    need_info_evaluations = InfoTag == info::tag::evaluations;
-        constexpr static auto
-    need_info_convergence = InfoTag == info::tag::convergence;
-        constexpr static auto
-    need_info = need_info_evaluations || need_info_convergence;
-
-        [[maybe_unused]]
         auto
-    info_data = info::data::select_t <
-          BrentTag
-        , InfoTag
-        , Value
-        , FunctionResult
+    outcome = detail::outcome_t <
+          InfoTag
+        , info::data::select_t <BrentTag, InfoTag, Value, FunctionResult>
     > {};
 
         using std::fabs;
@@ -663,46 +643,15 @@ brent (
     {
         return (x > 0 && y > 0) || (x < 0 && y < 0);
     };
-    // The result, with the info if requested.
-        auto const
-    result = [&] (Value const& x)
-    {
-        if constexpr (need_info)
-        {
-            return std::pair { x, info_data };
-        }
-        else
-        {
-            return x;
-        }
-    };
-    // Evaluates f; with info, records an exception instead of letting it
-    // through.
+    // Evaluates f at x into fx; with info, false if it threw.
         auto
     evaluate = [&] (Value const& x, FunctionResult& fx)
     {
-        if constexpr (need_info_evaluations)
-        {
-            ++info_data.evaluation_count;
-        }
-        if constexpr (need_info)
-        {
-            try
-            {
-                fx = function (x);
-            }
-            catch (...)
-            {
-                info_data.converged = false;
-                info_data.function_threw = true;
-                return false;
-            }
-        }
-        else
-        {
-            fx = function (x);
-        }
-        return true;
+        outcome.count ();
+        return outcome.attempt (
+              [&] { fx = function (x); }
+            , [] (auto& data) { data.function_threw = true; }
+        );
     };
 
         auto
@@ -711,28 +660,23 @@ brent (
     fb = FunctionResult {};
     if (not evaluate (a, fa) || not evaluate (b, fb))
     {
-        return result (b);
+        return outcome.result (b);
     }
     if (fa == 0)
     {
-        return result (a);
+        return outcome.result (a);
     }
     if (fb == 0)
     {
-        return result (b);
+        return outcome.result (b);
     }
     if (same_sign (fa, fb))
     {
-        if constexpr (need_info)
-        {
-            info_data.converged = false;
-            info_data.no_sign_change = true;
-            return result (b);
-        }
-        else
-        {
-            throw brent_no_sign_change_e {};
-        }
+        outcome.fail (
+              [] (auto& data) { data.no_sign_change = true; }
+            , brent_no_sign_change_e {}
+        );
+        return outcome.result (b);
     }
     // b is the best estimate, c the other end of the bracket [b, c] (in
     // either order), a the previous value of b. d is the last step, e the one
@@ -758,13 +702,10 @@ brent (
             fb = fc;
             fc = fa;
         }
-        if constexpr (need_info_convergence)
-        {
-            info_data.convergence.push_back ({ b, c, fb, fc });
-        }
+        outcome.add_iteration (b, c, fb, fc);
         if (options.converged (b, c, fb, fc))
         {
-            return result (b);
+            return outcome.result (b);
         }
         if (iteration == options.max_iter)
         {
@@ -839,7 +780,7 @@ brent (
         b += fabs (d) > tol1 ? d : (xm > 0 ? tol1 : -tol1);
         if (not evaluate (b, fb))
         {
-            return result (b);
+            return outcome.result (b);
         }
         if (same_sign (fb, fc))
         {
@@ -849,15 +790,8 @@ brent (
             e = d;
         }
     }
-    if constexpr (need_info)
-    {
-        info_data.converged = false;
-        return result (b);
-    }
-    else
-    {
-        throw brent_no_convergence_e {};
-    }
+    outcome.fail ([] (auto&) {}, brent_no_convergence_e {});
+    return outcome.result (b);
 }
 
 //------------------------------------------------------------------------------
@@ -1064,13 +998,6 @@ newton (
     ,   [[maybe_unused]]
       info_t <InfoTag> info = info::none
 ){
-        constexpr static auto
-    need_info_evaluations = InfoTag == info::tag::evaluations;
-        constexpr static auto
-    need_info_convergence = InfoTag == info::tag::convergence;;
-        constexpr static auto
-    need_info = need_info_evaluations || need_info_convergence;
-
         using
     dual_type = automatic_differentiation::dual_t <Size, Value>;
         using
@@ -1078,14 +1005,16 @@ newton (
         using
     matrix_type = jacobian_t <Value, Size>;
 
-        [[maybe_unused]]
         auto
-    info_data = info::data::select_t <
-          MultidimensionalNewtonTag
-        , InfoTag
-        , vector_type
-        , matrix_type
-        , vector_type
+    outcome = detail::outcome_t <
+          InfoTag
+        , info::data::select_t <
+              MultidimensionalNewtonTag
+            , InfoTag
+            , vector_type
+            , matrix_type
+            , vector_type
+          >
     > {};
 
         auto
@@ -1111,26 +1040,12 @@ newton (
     f_df = std::array <dual_type, Size> {};
     for (int iter = 0; iter < options.max_iter; ++iter)
     {
-        if constexpr (need_info_evaluations)
-        {
-            ++info_data.evaluation_count;
-        }
-        try
-        {
-            f_df = function (current);
-        }
-        catch (...)
-        {
-            if constexpr (need_info)
-            {
-                info_data.converged = false;
-                info_data.function_threw = true;
-                return std::pair { detail::values (current), info_data };
-            }
-            else
-            {
-                throw;
-            }
+        outcome.count ();
+        if (not outcome.attempt (
+              [&] { f_df = function (current); }
+            , [] (auto& data) { data.function_threw = true; }
+        )){
+            return outcome.result (detail::values (current));
         }
         for (std::size_t i = 0; i < Size; ++i)
         {
@@ -1140,24 +1055,20 @@ newton (
                 jacobian[i][j] = f_df[i].differentials[j];
             }
         }
-        if constexpr (need_info_convergence)
-        {
-            info_data.convergence.push_back ({ detail::values (current), detail::values (f_df), jacobian});
-        }
+        outcome.add_iteration (
+              detail::values (current)
+            , detail::values (f_df)
+            , jacobian
+        );
         before_previous = previous;
         previous = detail::values (current);
         if (not detail::solve_linear_system (jacobian, delta))
         {
-            if constexpr (need_info)
-            {
-                info_data.converged = false;
-                info_data.zero_derivative = true;
-                return std::pair { detail::values (current), info_data };
-            }
-            else
-            {
-                throw newton_zero_derivative_e {};
-            }
+            outcome.fail (
+                  [] (auto& data) { data.zero_derivative = true; }
+                , newton_zero_derivative_e {}
+            );
+            return outcome.result (detail::values (current));
         }
         for (std::size_t i = 0; i < Size; ++i)
         {
@@ -1174,25 +1085,11 @@ newton (
             , current_f
         ))
         {
-            if constexpr (need_info)
-            {
-                return std::pair { current_value, info_data };
-            }
-            else
-            {
-                return current_value;
-            }
+            return outcome.result (current_value);
         }
     }
-    if constexpr (need_info)
-    {
-        info_data.converged = false;
-        return std::pair { detail::values (current), info_data };
-    }
-    else
-    {
-        throw newton_no_convergence_e {};
-    }
+    outcome.fail ([] (auto&) {}, newton_no_convergence_e {});
+    return outcome.result (detail::values (current));
 }
 //------------------------------------------------------------------------------
 // Multidimensional Newton method with a jacobian
@@ -1222,26 +1119,21 @@ newton (
     ,   [[maybe_unused]]
       info_t <InfoTag> info = info::none
 ){
-        constexpr static auto
-    need_info_evaluations = InfoTag == info::tag::evaluations;
-        constexpr static auto
-    need_info_convergence = InfoTag == info::tag::convergence;;
-        constexpr static auto
-    need_info = need_info_evaluations || need_info_convergence;
-
         using
     vector_type = std::array <Value, Size>;
         using
     matrix_type = jacobian_t <Value, Size>;
 
-        [[maybe_unused]]
         auto
-    info_data = info::data::select_t <
-          NewtonTag
-        , InfoTag
-        , vector_type
-        , matrix_type
-        , vector_type
+    outcome = detail::outcome_t <
+          InfoTag
+        , info::data::select_t <
+              NewtonTag
+            , InfoTag
+            , vector_type
+            , matrix_type
+            , vector_type
+          >
     > {};
 
         auto
@@ -1255,45 +1147,20 @@ newton (
     {
             auto
         f = vector_type {};
-        if constexpr (need_info_evaluations)
-        {
-            ++info_data.evaluation_count;
-        }
-        try
-        {
-            f = function (current);
-        }
-        catch (...)
-        {
-            if constexpr (need_info)
-            {
-                info_data.converged = false;
-                info_data.function_threw = true;
-                return std::pair { current, info_data };
-            }
-            else
-            {
-                throw;
-            }
+        outcome.count ();
+        if (not outcome.attempt (
+              [&] { f = function (current); }
+            , [] (auto& data) { data.function_threw = true; }
+        )){
+            return outcome.result (current);
         }
             auto
         j = matrix_type {};
-        try
-        {
-            j = jacobian (current);
-        }
-        catch (...)
-        {
-            if constexpr (need_info)
-            {
-                info_data.converged = false;
-                info_data.derivative_threw = true;
-                return std::pair { current, info_data };
-            }
-            else
-            {
-                throw;
-            }
+        if (not outcome.attempt (
+              [&] { j = jacobian (current); }
+            , [] (auto& data) { data.derivative_threw = true; }
+        )){
+            return outcome.result (current);
         }
         before_previous = previous;
         previous = current;
@@ -1307,45 +1174,23 @@ newton (
         lu = j;
         if (not detail::solve_linear_system (lu, delta))
         {
-            if constexpr (need_info)
-            {
-                info_data.converged = false;
-                info_data.zero_derivative = true;
-                return std::pair { current, info_data };
-            }
-            else
-            {
-                throw newton_zero_derivative_e {};
-            }
+            outcome.fail (
+                  [] (auto& data) { data.zero_derivative = true; }
+                , newton_zero_derivative_e {}
+            );
+            return outcome.result (current);
         }
         for (std::size_t k = 0; k < Size; ++k)
         {
             current[k] += delta[k];
         }
-        if constexpr (need_info_convergence)
-        {
-            info_data.convergence.push_back ({current, f, j});
-        }
+        outcome.add_iteration (current, f, j);
         if (options.converged (current, previous, before_previous, f))
         {
-            if constexpr (need_info)
-            {
-                return std::pair { current, info_data };
-            }
-            else
-            {
-                return current;
-            }
+            return outcome.result (current);
         }
     }
-    if constexpr (need_info)
-    {
-        info_data.converged = false;
-        return std::pair { current, info_data };
-    }
-    else
-    {
-        throw newton_no_convergence_e {};
-    }
+    outcome.fail ([] (auto&) {}, newton_no_convergence_e {});
+    return outcome.result (current);
 }
 } // namespace calculisto::root_finding
