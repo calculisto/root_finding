@@ -496,89 +496,97 @@ newton (
 }
 
 //------------------------------------------------------------------------------
-// Zhang method (i.e. better Brent).
+// Brent's method: R. P. Brent, Algorithms for Minimization without
+// Derivatives, chapter 4, Prentice-Hall, 1973, as translated in Forsythe,
+// Malcolm and Moler's zeroin (netlib). Finds a root of f between a and b,
+// where f changes sign, combining bisection, the secant rule and inverse
+// quadratic interpolation: it always converges, in at most about the square
+// of the number of steps of a bisection.
     struct
-ZhangTag
+BrentTag
 {};
 
-    template <class Value, class FunctionResult>
-    bool
-zhang_default_converged (
-      Value const& a
-    , Value const& b
-    , FunctionResult const& fa
-    , FunctionResult const& fb
-){
-        using std::fabs;
-    return
-           fa == 0
-        || fb == 0
-        || fabs (b - a) < std::numeric_limits <Value>::epsilon ()
-    ;
-}
-
-    template <class Value>
+// Brent's own convergence test: the root is known to within the given
+// absolute tolerance, plus 4 epsilon relative to it. It is called with the
+// best estimate b, the other end c of the bracket, and the values of f
+// there: it stops when f (b) == 0 or |c - b| / 2 <= 2 epsilon |b| +
+// tolerance / 2.
+    template <std::floating_point Value>
     auto
-make_zhang_simple_converged (Value const& tolerance)
+make_brent_converged (Value const& tolerance = 0)
 {
     return [=] <class FunctionResult> (
-          Value const& a
-        , Value const& b
-        , FunctionResult const& fa
-        , FunctionResult const& fb
-    ) {
+          Value const&          best
+        , Value const&          other
+        , FunctionResult const& f_best
+        , FunctionResult const& /* f_other */
+    ){
             using std::fabs;
-    return
-           fa == 0
-        || fb == 0
-        || fabs (b - a) < tolerance
-    ;
+        return
+               f_best == 0
+            || fabs (other - best) / 2
+               <= 2 * std::numeric_limits <Value>::epsilon () * fabs (best)
+                + tolerance / 2
+        ;
     };
 }
 
-    template <class Value, class FunctionResult>
+    template <std::floating_point Value, std::floating_point FunctionResult>
     struct
-zhang_options_t
+brent_options_t
 {
+    // Brent's method always meets its own convergence test, but slowly in
+    // some cases: about 3 times the steps of a bisection for a multiple root
+    // (154 iterations for (x - 1)^3 from [0, 3]), and down to the underflow
+    // of f for a root at zero with a zero tolerance (1088 for x^3 from
+    // [-1, 2]). The limit guards against a convergence test never met.
         int
-    max_iter = 100;
+    max_iter = 2000;
+    // An absolute tolerance on the root, used by the default convergence test
+    // and by Brent's steps: near the root, no step is shorter than
+    // 2 epsilon |b| + tolerance / 2.
+        Value
+    tolerance = 0;
+    // Called with the best estimate, the other end of the bracket, and the
+    // values of f there; Brent's own test by default.
         std::function <bool (
               Value const&
             , Value const&
             , FunctionResult const&
             , FunctionResult const&
         )>
-    converged = zhang_default_converged <Value, FunctionResult>;
+    converged = make_brent_converged (tolerance);
 };
 
     using
-zhang_no_convergence_e = defaults::no_convergence_e;
+brent_no_convergence_e = defaults::no_convergence_e;
 
+// f (a) and f (b) have the same sign, and neither is zero: no root is known
+// to lie between a and b.
     struct
-zhang_no_single_root_between_brackets_e
+brent_no_sign_change_e
 {};
 
     namespace
 info::data
 {
         struct
-    zhang_iterations_t
+    brent_iterations_t
         : base_iterations_t
     {
             bool
-        no_single_root_between_bracket = false;
+        no_sign_change = false;
     };
 
-        template <
-              class Value
-            , class FunctionResult
-        >
+        template <class Value, class FunctionResult>
         struct
-    convergence_zhang_t
+    brent_convergence_t
         : base_t
     {
             bool
-        no_single_root_between_bracket = false;
+        no_sign_change = false;
+        // At each convergence test: the best estimate, the other end of the
+        // bracket, and the values of f there.
             std::vector <std::tuple <
                   Value
                 , Value
@@ -587,206 +595,267 @@ info::data
             >>
         convergence;
     };
+
         template <class... Ts>
         struct
-    select <ZhangTag, tag::iterations, Ts...>
+    select <BrentTag, tag::iterations, Ts...>
     {
             using
-        type = zhang_iterations_t;
+        type = brent_iterations_t;
     };
 
-        template <
-              class Function
-            , class Value
-        >
+        template <class Value, class FunctionResult>
         struct
-    select <ZhangTag, tag::convergence, Function, Value>
+    select <BrentTag, tag::convergence, Value, FunctionResult>
     {
             using
-        type = convergence_zhang_t <
-              Value
-            , std::invoke_result_t <Function, Value>
-        >;
+        type = brent_convergence_t <Value, FunctionResult>;
     };
 } // namespace info::data
 
+// The root, or with info, the root and the info. The iteration count is the
+// number of evaluations of f besides those at a and b. If f (a) or f (b) is
+// zero, that end is returned at once.
     template <
           class Function
-        , class Value
+        , std::floating_point Value
         , info_tag_t InfoTag = info::tag::none
-        , class FunctionResult = std::invoke_result_t <Function, Value>
+        , class FunctionResult = std::invoke_result_t <Function&, Value const&>
     >
+    requires
+           std::invocable <Function&, Value const&>
+        && std::floating_point <FunctionResult>
     auto
-zhang (
-      Function&&  function
-    , Value       a // bracket 1
-    , Value       b // bracket 2
-    , zhang_options_t<Value, FunctionResult> const& options = {}
+brent (
+      Function&& function
+    , Value      a
+    , Value      b
+    , brent_options_t <Value, FunctionResult> const& options = {}
     ,   [[maybe_unused]]
       info_t <InfoTag> info = info::none
 ){
         constexpr static auto
     need_info_iterations = InfoTag == info::tag::iterations;
         constexpr static auto
-    need_info_convergence = InfoTag == info::tag::convergence;;
+    need_info_convergence = InfoTag == info::tag::convergence;
         constexpr static auto
     need_info = need_info_iterations || need_info_convergence;
 
         [[maybe_unused]]
         auto
     info_data = info::data::select_t <
-          ZhangTag
+          BrentTag
         , InfoTag
-        , Function
         , Value
+        , FunctionResult
     > {};
 
-        using std::swap;
-    if (b < a)
+        using std::fabs;
+        auto const
+    same_sign = [] (FunctionResult const& x, FunctionResult const& y)
     {
-            using std::swap;
-        swap (a, b);
-    }
-        FunctionResult
-      fa
-    , fb
-    ;
-    try
+        return (x > 0 && y > 0) || (x < 0 && y < 0);
+    };
+    // The result, with the info if requested.
+        auto const
+    result = [&] (Value const& x)
     {
-        fa = std::forward <Function> (function) (a);
-        fb = std::forward <Function> (function) (b);
+        if constexpr (need_info)
+        {
+            return std::pair { x, info_data };
+        }
+        else
+        {
+            return x;
+        }
+    };
+    // Evaluates f; with info, records an exception instead of letting it
+    // through.
+        auto
+    evaluate = [&] (Value const& x, FunctionResult& fx)
+    {
+        if constexpr (need_info)
+        {
+            try
+            {
+                fx = function (x);
+            }
+            catch (...)
+            {
+                info_data.converged = false;
+                info_data.function_threw = true;
+                return false;
+            }
+        }
+        else
+        {
+            fx = function (x);
+        }
+        return true;
+    };
+
+    if constexpr (need_info_iterations)
+    {
+        info_data.iteration_count = 0;
     }
-    catch (...)
+        auto
+    fa = FunctionResult {};
+        auto
+    fb = FunctionResult {};
+    if (not evaluate (a, fa) || not evaluate (b, fb))
+    {
+        return result (b);
+    }
+    if (fa == 0)
+    {
+        return result (a);
+    }
+    if (fb == 0)
+    {
+        return result (b);
+    }
+    if (same_sign (fa, fb))
     {
         if constexpr (need_info)
         {
             info_data.converged = false;
-            info_data.function_threw = true;
-            return std::pair { (a + b) / 2, info_data };
+            info_data.no_sign_change = true;
+            return result (b);
         }
         else
         {
-            throw;
+            throw brent_no_sign_change_e {};
         }
     }
-    if (fa * fb > 0)
+    // b is the best estimate, c the other end of the bracket [b, c] (in
+    // either order), a the previous value of b. d is the last step, e the one
+    // before.
+        auto
+    c = a;
+        auto
+    fc = fa;
+        auto
+    d = b - a;
+        auto
+    e = d;
+        constexpr auto
+    epsilon = std::numeric_limits <Value>::epsilon ();
+    for (int iteration = 0; ; ++iteration)
     {
-        if constexpr (need_info)
+        if (fabs (fc) < fabs (fb))
         {
-            info_data.converged = false;
-            info_data.no_single_root_between_bracket = true;
-            return std::pair { (a + b) / 2,  info_data };
-        }
-        else
-        {
-            throw zhang_no_single_root_between_brackets_e {};
-        }
-    }
-    for (int i = 0; i < options.max_iter; ++i)
-    {
-            auto
-        c = (a + b) / 2;
-            auto
-        fc = FunctionResult {};
-        try
-        {
-            fc = std::forward <Function> (function) (c);
-        }
-        catch (...)
-        {
-            if constexpr (need_info)
-            {
-                info_data.converged = false;
-                info_data.function_threw = true;
-                return std::pair { (a + b) / 2, info_data };
-            }
-            else
-            {
-                throw;
-            }
-        }
-            auto
-        s = (fa != fc && fb != fc) ?
-            b - fb * (b - a) / (fb - fa)
-        :
-              a * fb * fc / ((fa - fb) * (fa - fc))
-            + b * fa * fc / ((fb - fa) * (fb - fc))
-            + c * fa * fb / ((fc - fa) * (fc - fb))
-        ;
-            auto
-        fs = FunctionResult {};
-        try
-        {
-            fs = std::forward <Function> (function) (s);
-        }
-        catch (...)
-        {
-            if constexpr (need_info)
-            {
-                info_data.converged = false;
-                info_data.function_threw = true;
-                return std::pair { (a + b) / 2, info_data };
-            }
-            else
-            {
-                throw;
-            }
-        }
-        if (c > s)
-        {
-            swap (s , c);
-            swap (fs, fc);
-        }
-        if (fs * fc < 0)
-        {
-            a  = s;
-            b  = c;
-            fa = fs;
+            a = b;
+            b = c;
+            c = a;
+            fa = fb;
             fb = fc;
-        }
-        else
-        {
-            if (fs * fb < 0)
-            {
-                a  = c;
-                fa = fc;
-            }
-            else
-            {
-                b  = s;
-                fb = fs;
-            }
+            fc = fa;
         }
         if constexpr (need_info_convergence)
         {
-            info_data.convergence.push_back ({ a, b, fa, fb });
+            info_data.convergence.push_back ({ b, c, fb, fc });
         }
-        if (options.converged (a, b, fa, fb))
+        if (options.converged (b, c, fb, fc))
         {
             if constexpr (need_info_iterations)
             {
-                info_data.iteration_count = i;
+                info_data.iteration_count = iteration;
             }
-            if constexpr (need_info)
+            return result (b);
+        }
+        if (iteration == options.max_iter)
+        {
+            break;
+        }
+            auto const
+        tol1 = 2 * epsilon * fabs (b) + options.tolerance / 2;
+            auto const
+        xm = (c - b) / 2;
+        if (fabs (e) < tol1 || fabs (fa) <= fabs (fb))
+        {
+            // Bisection.
+            d = xm;
+            e = d;
+        }
+        else
+        {
+                auto const
+            s = fb / fa;
+                auto
+            p = s;
+                auto
+            q = s;
+            if (a == c)
             {
-                return std::pair { (a + b) / 2,  info_data };
+                // Secant (linear interpolation).
+                p = 2 * xm * s;
+                q = 1 - s;
             }
             else
             {
-                return (a + b) / 2;
+                // Inverse quadratic interpolation.
+                    auto const
+                q_ = fa / fc;
+                    auto const
+                r = fb / fc;
+                p = s * (2 * xm * q_ * (q_ - r) - (b - a) * (r - 1));
+                q = (q_ - 1) * (r - 1) * (s - 1);
             }
+            if (p > 0)
+            {
+                q = -q;
+            }
+            else
+            {
+                p = -p;
+            }
+                auto const
+            e_before = e;
+            e = d;
+            // The interpolated point must fall well inside the bracket, and
+            // the step must be less than half the step before last.
+                auto const
+            inside = 2 * p < 3 * xm * q - fabs (tol1 * q);
+                auto const
+            shrinking = p < fabs (e_before * q / 2);
+            if (inside && shrinking)
+            {
+                // Accept the interpolation.
+                d = static_cast <Value> (p / q);
+            }
+            else
+            {
+                // Bisection.
+                d = xm;
+                e = d;
+            }
+        }
+        a = b;
+        fa = fb;
+        // Never a step shorter than tol1: closer points can't be told apart.
+        b += fabs (d) > tol1 ? d : (xm > 0 ? tol1 : -tol1);
+        if (not evaluate (b, fb))
+        {
+            return result (b);
+        }
+        if (same_sign (fb, fc))
+        {
+            c = a;
+            fc = fa;
+            d = b - a;
+            e = d;
         }
     }
     if constexpr (need_info)
     {
         info_data.converged = false;
-        return std::pair { (a + b) / 2, info_data };
+        return result (b);
     }
     else
     {
-        throw zhang_no_convergence_e {};
+        throw brent_no_convergence_e {};
     }
-};
+}
 
 //------------------------------------------------------------------------------
 // Bracket an extremum

@@ -1,11 +1,13 @@
 #include <doctest/doctest.h>
 #include "../include/calculisto/root_finding/root_finding.hpp"
     using namespace calculisto::root_finding;
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <format>
 #include <string>
 #include <string_view>
-    using std::cos, std::sin, std::pow;
+    using std::cos, std::sin, std::pow, std::exp, std::atan, std::fabs;
 
     namespace
 doctest
@@ -286,107 +288,350 @@ TEST_CASE("Newton with automatic differenciation")
     }
 }
 // -----------------------------------------------------------------------------
-TEST_CASE("Zhang")
+    namespace
 {
-        auto
-    cvg2 = [](
-          double a
-        , double b
-        , double fa
-        , double fb
-    ){
-            constexpr double
-        tol = 1e-12;
-        return
-               fa == 0.0
-            || fb == 0.0
-            || fabs (b - a) < tol
-        ;
+// A function of a double which counts its evaluations.
+    template <class F>
+    struct
+counting_t
+{
+        F
+    f;
+        int*
+    count;
+        double
+    operator () (double x) const
+    {
+        ++*count;
+        return f (x);
+    }
+};
+
+    struct
+brent_case_t
+{
+        char const*
+    name;
+        double
+    (*f) (double);
+        double
+    a;
+        double
+    b;
+        double
+    root;
+    // The number of iterations measured with the default options (gcc and
+    // clang, x86-64): a bound, as for the multidimensional Newton methods.
+    // Multiple roots need about 3 times the steps of a bisection, and roots
+    // at zero go down to the underflow of f: the default max_iter must be
+    // enough for them.
+        int
+    max_iterations;
+};
+} // namespace
+
+// Brent's method doesn't apply to integers (or to duals: it compares values).
+    template <class Value>
+    concept
+brent_accepts = requires (Value a)
+{
+    brent ([] (auto x) { return x - 1; }, a, a);
+};
+static_assert (brent_accepts <double>);
+static_assert (brent_accepts <float>);
+static_assert (not brent_accepts <int>);
+static_assert (
+    not brent_accepts <calculisto::automatic_differentiation::dual_t <1>>
+);
+
+TEST_CASE("Brent")
+{
+        brent_case_t const
+    cases[] = {
+          { "cos x - x^3", [] (double x) { return cos (x) - x * x * x; }
+          , 0., 10., target1, 15 }
+        , { "cos x - x", [] (double x) { return cos (x) - x; }
+          , 0., 10., target2, 6 }
+        , { "x^3 - 2x - 5", [] (double x) { return x * x * x - 2 * x - 5; }
+          , 2., 3., 2.0945514815423265, 6 }
+        , { "exp x - 2", [] (double x) { return exp (x) - 2; }
+          , 0., 2., 0.69314718055994531, 8 }
+        , { "(x - 1)^3", [] (double x) { return (x - 1) * (x - 1) * (x - 1); }
+          , 0., 3., 1., 154 }
+        , { "x^9", [] (double x) { return pow (x, 9.); }
+          , -1., 4., 0., 341 }
+        , { "atan x", [] (double x) { return atan (x); }
+          , -1., 1e3, 0., 12 }
+        , { "x^3", [] (double x) { return x * x * x; }
+          , -1., 2., 0., 1088 }
     };
-
-    SUBCASE("zhang")
+    SUBCASE("brent finds the roots")
     {
-            auto
-        r = zhang (f1, 0.0, 10.0);
-        CHECK(r == doctest::Approx { target1 });
-
-            auto
-        s = zhang (f2, 0.0, 10.0);
-        CHECK(s == doctest::Approx { target2 });
-    }
-    SUBCASE("zhang, with custom stopping criterion")
-    {
-            auto
-        r = zhang (f1, 0.0, 10.0, { .converged = cvg2 });
-        CHECK(r == doctest::Approx { target1 });
-    }
-    SUBCASE("zhang, throws if no single root between brackets")
-    {
-        CHECK_THROWS_AS(
-              zhang (f1, 0.0, 0.1);
-            , zhang_no_single_root_between_brackets_e
-        );
-    }
-    SUBCASE("zhang, user function throws")
-    {
-        CHECK_THROWS_AS(
-              zhang (f3, 0.0, 0.1);
-            , int
-        );
-    }
-    SUBCASE("zhang, with options")
-    {
-        CHECK_THROWS_AS(
-              zhang (f1, 0.0, 10.0, { .max_iter = 1 })
-            , zhang_no_convergence_e
-        );
-    }
-    SUBCASE("zhang, with info (iteration count)")
-    {
-            auto const
-        [ result, info ] = zhang (f1, 0.0, 10.0, { /*default options*/ }, info::iterations);
-        CHECK(info.iteration_count > 1);
-    }
-    SUBCASE("zhang, with info (convergence)")
-    {
-            auto const
-        [ result, info ] = zhang (f1, 0.0, 10.0, { /*default options*/ }, info::convergence);
-        CHECK(info.convergence.size () > 1);
-        for (auto&& [ a, b, fa, fb ]: info.convergence)
+        for (auto const& c: cases)
         {
-            MESSAGE (a, ", ", b, ", ", fa, ", ", fb);
+                std::string const
+            name = c.name;
+            CAPTURE(name);
+                auto
+            count = 0;
+                auto const
+            [ x, info ] = brent (
+                  counting_t { c.f, &count }
+                , c.a
+                , c.b
+                , {}
+                , info::iterations
+            );
+            CHECK(info.converged);
+            // Within Brent's tolerance, 4 epsilon relative, of the root, or a
+            // root of f in floating point (x^9 underflows near 0).
+            CHECK((
+                   c.f (x) == 0
+                || fabs (x - c.root)
+                   <= 4 * std::numeric_limits <double>::epsilon ()
+                      * fabs (c.root)
+            ));
+            CHECK(info.iteration_count == count - 2);
+            CHECK(info.iteration_count <= c.max_iterations);
         }
     }
-    SUBCASE("zhang, with info convergence does not throw no_convergence_e!")
+    SUBCASE("brent keeps a bracket")
     {
-            auto const
-        [ result, info ] = zhang (f1, 0.0, 10.0, { .max_iter = 3 }, info::convergence);
-        CHECK(info.convergence.size () == 3);
-        CHECK(info.converged == false);
-        for (auto&& [ a, b, fa, fb ]: info.convergence)
+        for (auto const& c: cases)
         {
-            MESSAGE (a, ", ", b, ", ", fa, ", ", fb);
+                std::string const
+            name = c.name;
+            CAPTURE(name);
+                auto const
+            [ x, info ] = brent (
+                  c.f
+                , c.a
+                , c.b
+                , {}
+                , info::convergence
+            );
+            CHECK(info.converged);
+            CHECK(info.convergence.size () > 1);
+            for (auto const& [ best, other, f_best, f_other ]: info.convergence)
+            {
+                CAPTURE(best);
+                CAPTURE(other);
+                // A sign change, the best estimate the smaller value.
+                CHECK(not (f_best > 0 && f_other > 0));
+                CHECK(not (f_best < 0 && f_other < 0));
+                CHECK(fabs (f_best) <= fabs (f_other));
+                CHECK(std::min (c.a, c.b) <= std::min (best, other));
+                CHECK(std::max (best, other) <= std::max (c.a, c.b));
+            }
+            CHECK(std::get <0> (info.convergence.back ()) == x);
         }
     }
-    SUBCASE("In fact, with any info, never throw")
+    SUBCASE("brent returns an exact root")
     {
+        // The secant gives the root exactly.
+        CHECK(brent ([] (double x) { return x - 0.25; }, -1., 1.) == 0.25);
+        CHECK(brent ([] (double x) { return x + 0.75; }, -1., 1.) == -0.75);
+        // A root at an end.
             auto const
-        [ result, info ] = zhang (f1, 0.0, 0.1, {}, info::iterations);
-        CHECK(!info.converged);
-        CHECK(info.no_single_root_between_bracket);
+        [ x, info ] = brent (
+              [] (double y) { return y - 1; }
+            , -1.
+            , 1.
+            , {}
+            , info::iterations
+        );
+        CHECK(x == 1.);
+        CHECK(info.converged);
+        CHECK(info.iteration_count == 0);
+        CHECK(brent ([] (double y) { return y + 1; }, -1., 1.) == -1.);
+        // Also with a convergence test that doesn't look at f: Brent's steps
+        // would move away from the root.
+            auto const
+        ignoring_f = [] (double b, double c, double, double)
+        {
+            return fabs (b - c) < 1e-8;
+        };
+        CHECK(
+               brent (
+                  [] (double y) { return y + 1; }
+                , -1.
+                , 1.
+                , { .converged = ignoring_f }
+               )
+            == -1.
+        );
+        CHECK(
+               brent (
+                  [] (double y) { return y - 1; }
+                , -1.
+                , 1.
+                , { .converged = ignoring_f }
+               )
+            == 1.
+        );
+        // Returned at once, without any iteration.
+        for (auto const end: { -1., 1. })
+        {
+                auto const
+            [ root, info_end ] = brent (
+                  [=] (double y) { return y - end; }
+                , -1.
+                , 1.
+                , { .converged = ignoring_f }
+                , info::iterations
+            );
+            CHECK(root == end);
+            CHECK(info_end.iteration_count == 0);
+        }
     }
-    SUBCASE("zhang, user function throws, with info")
+    SUBCASE("brent's convergence test")
+    {
+        // |c - b| / 2 <= 2 epsilon |b| + tolerance / 2, or f (b) == 0, with
+        // values for which every operation is exact.
+            constexpr auto
+        epsilon = std::numeric_limits <double>::epsilon ();
+            auto const
+        full = make_brent_converged <double> ();
+        CHECK(full (1., 1. + 4 * epsilon, 1., -1.));
+        CHECK(not full (1., 1. + 8 * epsilon, 1., -1.));
+        CHECK(full (1., 1. - 4 * epsilon, 1., -1.));
+        CHECK(not full (1., 1. - 8 * epsilon, 1., -1.));
+        CHECK(full (1., 2., 0., -1.));
+        CHECK(not full (1., 2., 1., 0.));
+            constexpr auto
+        tolerance = 0x1p-20;
+            auto const
+        coarse = make_brent_converged (tolerance);
+        CHECK(coarse (1., 1. + 4 * epsilon + tolerance, 1., -1.));
+        CHECK(not coarse (1., 1. + 8 * epsilon + tolerance, 1., -1.));
+        CHECK(not coarse (1., 1. + 2 * tolerance, 1., -1.));
+        // The default of the options is Brent's test with their tolerance.
+            brent_options_t <double, double> const
+        options { .tolerance = tolerance };
+            auto const
+        inside = 1. + 4 * epsilon + tolerance;
+            auto const
+        outside = 1. + 8 * epsilon + tolerance;
+        CHECK(options.converged (1., inside, 1., -1.));
+        CHECK(not options.converged (1., outside, 1., -1.));
+    }
+    SUBCASE("brent with a tolerance")
+    {
+            auto
+        full = 0;
+            auto
+        coarse = 0;
+        brent (counting_t { cases[0].f, &full }, 0., 10.);
+            auto const
+        x = brent (
+              counting_t { cases[0].f, &coarse }
+            , 0.
+            , 10.
+            , { .tolerance = 1e-6 }
+        );
+        CHECK(fabs (x - target1) <= 1e-6);
+        CHECK(coarse < full);
+    }
+    SUBCASE("brent with a custom convergence test")
+    {
+        // As iapws: the ends within 1e-8 of each other.
+            auto const
+        x = brent (
+              cases[0].f
+            , 0.
+            , 10.
+            , { .converged = [] (double b, double c, double fb, double)
+                {
+                    return fb == 0 || fabs (b - c) < 1e-8;
+                }
+              }
+        );
+        CHECK(fabs (x - target1) < 1e-8);
+            auto const
+        y = brent (
+              cases[0].f
+            , 0.
+            , 10.
+            , { .converged = make_brent_converged (1e-6) }
+        );
+        CHECK(fabs (y - target1) <= 1e-6);
+    }
+    SUBCASE("brent with a convergence test never met")
     {
             auto const
-        [ result, info ] = zhang (f3, 0.0, 0.1, {}, info::iterations);
-        CHECK(!info.converged);
+        [ x, info ] = brent (
+              cases[0].f
+            , 0.
+            , 10.
+            , { .converged = [] (double, double, double, double)
+                {
+                    return false;
+                }
+              }
+            , info::iterations
+        );
+        CHECK(not info.converged);
+        CHECK(std::isfinite (x));
+        CHECK(fabs (x - target1) <= 1e-14);
+        CHECK_THROWS_AS(
+              brent (
+                  cases[0].f
+                , 0.
+                , 10.
+                , { .converged = [] (double, double, double, double)
+                    {
+                        return false;
+                    }
+                  }
+              )
+            , brent_no_convergence_e
+        );
+    }
+    SUBCASE("brent with too few iterations")
+    {
+        CHECK_THROWS_AS(
+              brent (cases[0].f, 0., 10., { .max_iter = 1 })
+            , brent_no_convergence_e
+        );
+            auto const
+        [ x, info ] = brent (
+              cases[0].f
+            , 0.
+            , 10.
+            , { .max_iter = 3 }
+            , info::convergence
+        );
+        CHECK(not info.converged);
+        CHECK(info.convergence.size () == 4);
+    }
+    SUBCASE("brent without a sign change")
+    {
+        CHECK_THROWS_AS(
+              brent (f1, 0.0, 0.1)
+            , brent_no_sign_change_e
+        );
+            auto const
+        [ x, info ] = brent (f1, 0.0, 0.1, {}, info::iterations);
+        CHECK(not info.converged);
+        CHECK(info.no_sign_change);
+    }
+    SUBCASE("brent with a function that throws")
+    {
+        CHECK_THROWS_AS(brent (f3, 0.0, 0.1), int);
+            auto const
+        [ x, info ] = brent (f3, 0.0, 0.1, {}, info::iterations);
+        CHECK(not info.converged);
         CHECK(info.function_threw);
     }
-    SUBCASE("zhang, with generated stopping criterion")
+    SUBCASE("brent in float")
     {
-            auto
-        r = zhang (f1, 0.0, 10.0, { .converged = make_zhang_simple_converged (1e-8) });
-        CHECK(r == doctest::Approx { target1 });
+            auto const
+        x = brent ([] (float y) { return y * y - 2.f; }, 0.f, 2.f);
+        static_assert (std::same_as <decltype (x), float const>);
+        CHECK(
+               fabs (x - std::sqrt (2.f))
+            <= 4 * std::numeric_limits <float>::epsilon () * std::sqrt (2.f)
+        );
     }
 }
 // -----------------------------------------------------------------------------

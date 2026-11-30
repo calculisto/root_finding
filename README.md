@@ -1,7 +1,7 @@
 # calculisto::root_finding
 A C++20 headers-only library to compute the root of numerical functions, using
-the Newton's method or the Zhang's (a modified Brent's) method 
-(https://iem.com/wp-content/uploads/2018/03/IJEA-33.pdf).
+Newton's method or Brent's method (R. P. Brent, *Algorithms for Minimization
+without Derivatives*, chapter 4, Prentice-Hall, 1973).
 
 ## Dependencies
 - A C++20 compiler.
