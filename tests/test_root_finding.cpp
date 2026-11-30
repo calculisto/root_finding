@@ -1247,63 +1247,71 @@ TEST_CASE("Multidimensional Newton with automatic differenciation")
         CHECK(info.zero_derivative);
         CHECK(result == std::array { 0., 0. });
     }
-    #if 0
-    SUBCASE("newton, throws if zero derivative")
+    SUBCASE("newton with a function that throws")
     {
-        CHECK_THROWS_AS(
-              newton (f1, [](auto){ return 0.0; }, 1.0)
-            , newton_zero_derivative_e
-        );
+            auto const
+        throws = [] <class T> (std::array <T, 2> const&) -> std::array <T, 2>
+        {
+            throw 1;
+        };
+            auto const
+        origin = std::array { 0., 0. };
+        CHECK_THROWS_AS(newton (throws, origin), int);
+            auto const
+        [ result, info ] = newton (throws, origin, {}, info::evaluations);
+        CHECK(not info.converged);
+        CHECK(info.function_threw);
+        CHECK(not info.zero_derivative);
+        CHECK(info.evaluation_count == 1);
+        CHECK(result == origin);
     }
-    SUBCASE("newton, user function throws")
+    SUBCASE("newton with too few iterations")
     {
+            auto const
+        x0 = std::array { 100., 100. };
         CHECK_THROWS_AS(
-              newton (f3, 1.0)
-            , int
-        );
-    }
-    SUBCASE("newton, with options")
-    {
-        CHECK_THROWS_AS(
-              newton (f1, 1.0, { .max_iter = 1 })
+              newton (mf, x0, { .max_iter = 3 })
             , newton_no_convergence_e
         );
+            auto const
+        [ result, info ] = newton (
+              mf
+            , x0
+            , { .max_iter = 3 }
+            , info::evaluations
+        );
+        CHECK(not info.converged);
+        CHECK(not info.function_threw);
+        CHECK(info.evaluation_count == 3);
     }
-    SUBCASE("newton, with info (iteration count)")
+    SUBCASE("newton with info (convergence)")
     {
             auto const
-        [ result, info ] = newton (f1, 1.0, { /*default options*/ }, info::evaluations);
-        CHECK(info.iteration_count > 1);
-    }
-    SUBCASE("newton, with info (convergence)")
-    {
+        x0 = std::array { 100., 100. };
             auto const
-        [ result, info ] = newton (f1, 1.0, { /*default options*/ }, info::convergence);
-        CHECK(info.convergence.size () > 1);
-        for (auto&& [v, f ,df]: info.convergence)
-        {
-            MESSAGE (v, ", ", f, ", ", df);
-        }
-    }
-    SUBCASE("newton, with info convergence does not throw no_convergence_e!")
-    {
+        [ r, info_r ] = newton (mf, x0, {}, info::evaluations);
             auto const
-        [ result, info ] = newton (f1, 1.0, { .max_iter = 3 }, info::convergence);
-        CHECK(info.convergence.size () == 3);
-        CHECK(info.converged == false);
-        for (auto&& [v, f ,df]: info.convergence)
-        {
-            MESSAGE (v, ", ", f, ", ", df);
-        }
-    }
-    SUBCASE("newton, user function throws, with info")
-    {
+        [ s, info_s ] = newton (mf, x0, {}, info::convergence);
+        CHECK(info_s.converged);
+        CHECK(s == r);
+        // One entry per evaluation: the point, f there, and the Jacobian.
+        REQUIRE(
+               info_s.convergence.size ()
+            == static_cast <std::size_t> (info_r.evaluation_count)
+        );
+            auto const&
+        [ x, f, j ] = info_s.convergence.front ();
+        CHECK(x == x0);
+            using
+        calculisto::automatic_differentiation::independent_variable;
             auto const
-        [ result, info ] = newton (f3, 1.0, {}, info::evaluations);
-        CHECK(!info.converged);
-        CHECK(info.function_threw);
+        f0 = mf (std::array {
+              independent_variable <2> (100., 0)
+            , independent_variable <2> (100., 1)
+        });
+        CHECK(f == std::array { f0[0].value, f0[1].value });
+        CHECK(std::get <0> (info_s.convergence.back ()) == r);
     }
-    #endif
 
 }
 // -----------------------------------------------------------------------------
@@ -1559,77 +1567,80 @@ TEST_CASE("Multidimensional Newton with jacobian")
         CHECK(info.zero_derivative);
         CHECK(result == std::array { 0., 0. });
     }
-    #if 0
-    SUBCASE("newton, with info (convergence)")
+    SUBCASE("newton with a function or a jacobian that throws")
     {
             auto const
-        [ result, info ] = newton <2> (mf1, mj1, x0, { /*default options*/ }, info::convergence);
-        for (auto const& [x, f, j]: info.convergence)
+        throws = [] (std::array <double, 2> const&) -> std::array <double, 2>
         {
-            MESSAGE(x, f);
-        }
-    }
-    SUBCASE("newton, with info (iteration count)")
-    {
+            throw 1;
+        };
             auto const
-        [ result, info ] = newton (f1, 1.0, { /*default options*/ }, info::evaluations);
-        CHECK(info.iteration_count > 1);
-    }
-    SUBCASE("newton, throws if zero derivative")
-    {
-        CHECK_THROWS_AS(
-              newton (f1, [](auto){ return 0.0; }, 1.0)
-            , newton_zero_derivative_e
+        throws_j = [] (std::array <double, 2> const&) -> jacobian_t <double, 2>
+        {
+            throw 2;
+        };
+        CHECK_THROWS_AS(newton (throws, mj1, x0), int);
+        CHECK_THROWS_AS(newton (mf1, throws_j, x0), int);
+            auto const
+        [ result, info ] = newton (throws, mj1, x0, {}, info::evaluations);
+        CHECK(not info.converged);
+        CHECK(info.function_threw);
+        CHECK(not info.derivative_threw);
+        CHECK(info.evaluation_count == 1);
+        CHECK(result == x0);
+            auto const
+        [ result_j, info_j ] = newton (
+              mf1
+            , throws_j
+            , x0
+            , {}
+            , info::evaluations
         );
+        CHECK(not info_j.converged);
+        CHECK(not info_j.function_threw);
+        CHECK(info_j.derivative_threw);
+        CHECK(info_j.evaluation_count == 1);
+        CHECK(result_j == x0);
     }
-    SUBCASE("newton, user function throws")
+    SUBCASE("newton with too few iterations")
     {
         CHECK_THROWS_AS(
-              newton (f3, 1.0)
-            , int
-        );
-    }
-    SUBCASE("newton, with options")
-    {
-        CHECK_THROWS_AS(
-              newton (f1, 1.0, { .max_iter = 1 })
+              newton (mf1, mj1, x0, { .max_iter = 3 })
             , newton_no_convergence_e
         );
+            auto const
+        [ result, info ] = newton (
+              mf1
+            , mj1
+            , x0
+            , { .max_iter = 3 }
+            , info::evaluations
+        );
+        CHECK(not info.converged);
+        CHECK(not info.function_threw);
+        CHECK(not info.derivative_threw);
+        CHECK(info.evaluation_count == 3);
     }
-    SUBCASE("newton, with info (iteration count)")
+    SUBCASE("newton with info (convergence)")
     {
             auto const
-        [ result, info ] = newton (f1, 1.0, { /*default options*/ }, info::evaluations);
-        CHECK(info.iteration_count > 1);
-    }
-    SUBCASE("newton, with info (convergence)")
-    {
+        [ r, info_r ] = newton (mf1, mj1, x0, {}, info::evaluations);
             auto const
-        [ result, info ] = newton (f1, 1.0, { /*default options*/ }, info::convergence);
-        CHECK(info.convergence.size () > 1);
-        for (auto&& [v, f ,df]: info.convergence)
-        {
-            MESSAGE (v, ", ", f, ", ", df);
-        }
+        [ s, info_s ] = newton (mf1, mj1, x0, {}, info::convergence);
+        CHECK(info_s.converged);
+        CHECK(s == r);
+        // One entry per evaluation: the point after the step, f and the
+        // Jacobian before it.
+        REQUIRE(
+               info_s.convergence.size ()
+            == static_cast <std::size_t> (info_r.evaluation_count)
+        );
+            auto const&
+        [ x, f, j ] = info_s.convergence.front ();
+        CHECK(f == mf1 (x0));
+        CHECK(j == mj1 (x0));
+        CHECK(x != x0);
+        CHECK(std::get <0> (info_s.convergence.back ()) == r);
     }
-    SUBCASE("newton, with info convergence does not throw no_convergence_e!")
-    {
-            auto const
-        [ result, info ] = newton (f1, 1.0, { .max_iter = 3 }, info::convergence);
-        CHECK(info.convergence.size () == 3);
-        CHECK(info.converged == false);
-        for (auto&& [v, f ,df]: info.convergence)
-        {
-            MESSAGE (v, ", ", f, ", ", df);
-        }
-    }
-    SUBCASE("newton, user function throws, with info")
-    {
-            auto const
-        [ result, info ] = newton (f3, 1.0, {}, info::evaluations);
-        CHECK(!info.converged);
-        CHECK(info.function_threw);
-    }
-    #endif
 
 }
