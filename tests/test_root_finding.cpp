@@ -470,6 +470,7 @@ TEST_CASE("Newton")
         CHECK(not info.converged);
         CHECK(info.evaluation_count == 3);
     }
+    // One entry per evaluation: the point, and f and its derivative there.
     SUBCASE("newton, with info (convergence)")
     {
             auto const
@@ -480,11 +481,28 @@ TEST_CASE("Newton")
             , { /*default options*/ }
             , info::convergence
         );
+        CHECK(info.converged);
         CHECK(info.convergence.size () > 1);
-        for (auto&& [v, f ,df]: info.convergence)
+        CHECK(std::get <0> (info.convergence.front ()) == 1.0);
+        for (auto const& [x, f, df]: info.convergence)
         {
-            MESSAGE (v, ", ", f, ", ", df);
+            CHECK(f == f1 (x));
+            CHECK(df == df1 (x));
         }
+    }
+    SUBCASE("newton, with info (convergence) and a zero derivative")
+    {
+            auto const
+        [ result, info ] = newton (
+              f1
+            , [] (double) { return 0.; }
+            , 1.0
+            , {}
+            , info::convergence
+        );
+        CHECK(info.zero_derivative);
+        REQUIRE(info.convergence.size () == 1);
+        CHECK(info.convergence.front () == std::tuple { 1.0, f1 (1.0), 0. });
     }
     SUBCASE("newton, with info convergence does not throw no_convergence_e!")
     {
@@ -694,6 +712,7 @@ TEST_CASE("Newton with automatic differentiation")
         CHECK(not info.converged);
         CHECK(info.evaluation_count == 3);
     }
+    // One entry per evaluation: the point, and f and its derivative there.
     SUBCASE("newton, with info (convergence)")
     {
             auto const
@@ -703,10 +722,17 @@ TEST_CASE("Newton with automatic differentiation")
             , { /*default options*/ }
             , info::convergence
         );
+        CHECK(info.converged);
         CHECK(info.convergence.size () > 1);
-        for (auto&& [v, f ,df]: info.convergence)
+        CHECK(std::get <0> (info.convergence.front ()) == 1.0);
+            using
+        calculisto::automatic_differentiation::independent_variable;
+        for (auto const& [x, f, df]: info.convergence)
         {
-            MESSAGE (v, ", ", f, ", ", df);
+                auto const
+            f_df = f1 (independent_variable <1> (x, 0));
+            CHECK(f == f_df.value);
+            CHECK(df == f_df.differentials[0]);
         }
     }
     SUBCASE("newton, with info convergence does not throw no_convergence_e!")
@@ -1325,23 +1351,26 @@ TEST_CASE("Multidimensional Newton with automatic differentiation")
         [ s, info_s ] = newton (mf, x0, {}, info::convergence);
         CHECK(info_s.converged);
         CHECK(s == r);
-        // One entry per evaluation: the point, f there, and the Jacobian.
-        REQUIRE(
+        // One entry per evaluation: the point, and f and the Jacobian
+        // matrix there.
+        CHECK(
                info_s.convergence.size ()
             == static_cast <std::size_t> (info_r.evaluation_count)
         );
-            auto const&
-        [ x, f, j ] = info_s.convergence.front ();
-        CHECK(x == x0);
+        CHECK(std::get <0> (info_s.convergence.front ()) == x0);
             using
         calculisto::automatic_differentiation::independent_variable;
-            auto const
-        f0 = mf (std::array {
-              independent_variable <2> (100., 0)
-            , independent_variable <2> (100., 1)
-        });
-        CHECK(f == std::array { f0[0].value, f0[1].value });
-        CHECK(std::get <0> (info_s.convergence.back ()) == r);
+        for (auto const& [x, f, j]: info_s.convergence)
+        {
+                auto const
+            f_df = mf (std::array {
+                  independent_variable <2> (x[0], 0)
+                , independent_variable <2> (x[1], 1)
+            });
+            CHECK(f == std::array { f_df[0].value, f_df[1].value });
+            CHECK(j[0] == f_df[0].differentials);
+            CHECK(j[1] == f_df[1].differentials);
+        }
     }
 
 }
@@ -1660,18 +1689,18 @@ TEST_CASE("Multidimensional Newton with jacobian")
         [ s, info_s ] = newton (mf1, mj1, x0, {}, info::convergence);
         CHECK(info_s.converged);
         CHECK(s == r);
-        // One entry per evaluation: the point after the step, f and the
-        // Jacobian before it.
-        REQUIRE(
+        // One entry per evaluation: the point, and f and the Jacobian
+        // matrix there.
+        CHECK(
                info_s.convergence.size ()
             == static_cast <std::size_t> (info_r.evaluation_count)
         );
-            auto const&
-        [ x, f, j ] = info_s.convergence.front ();
-        CHECK(f == mf1 (x0));
-        CHECK(j == mj1 (x0));
-        CHECK(x != x0);
-        CHECK(std::get <0> (info_s.convergence.back ()) == r);
+        CHECK(std::get <0> (info_s.convergence.front ()) == x0);
+        for (auto const& [x, f, j]: info_s.convergence)
+        {
+            CHECK(f == mf1 (x));
+            CHECK(j == mj1 (x));
+        }
     }
 
 }

@@ -291,6 +291,8 @@ info::data
         zero_derivative = false;
             bool
         derivative_threw = false;
+        // At each evaluation: the point, and the function and its derivative
+        // (or the Jacobian matrix) there.
             std::vector <std::tuple <
                   Value
                 , FunctionResult
@@ -396,6 +398,7 @@ newton (
         )){
             return outcome.result (current);
         }
+        outcome.add_iteration (current, f, df);
         if (df == 0.)
         {
             outcome.fail (
@@ -407,7 +410,6 @@ newton (
         before_previous = previous;
         previous = current;
         current -= f / df;
-        outcome.add_iteration (current, f, df);
         if (options.converged (current, previous, before_previous, f))
         {
             return outcome.result (current);
@@ -476,6 +478,7 @@ newton (
         f = f_df.value;
             auto const
         df = f_df.differentials[0];
+        outcome.add_iteration (current.value, f, df);
         if (df == 0.)
         {
             outcome.fail (
@@ -487,7 +490,6 @@ newton (
         before_previous = previous;
         previous = current.value;
         current -= f / df;
-        outcome.add_iteration (current.value, f, df);
         if (options.converged (current.value, previous, before_previous, f))
         {
             return outcome.result (current.value);
@@ -1172,6 +1174,7 @@ newton (
         )){
             return outcome.result (current);
         }
+        outcome.add_iteration (current, f, j);
         before_previous = previous;
         previous = current;
             auto
@@ -1194,7 +1197,6 @@ newton (
         {
             current[k] += delta[k];
         }
-        outcome.add_iteration (current, f, j);
         if (options.converged (current, previous, before_previous, f))
         {
             return outcome.result (current);
