@@ -1,7 +1,7 @@
 cmake_minimum_required (VERSION 3.25)
 
 project (calculisto_root_finding
-    VERSION 0.1.0
+    VERSION 0.2.0
     DESCRIPTION "Root finding of numerical functions"
     LANGUAGES CXX
 )
