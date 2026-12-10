@@ -208,32 +208,43 @@ newton_tag_t
 // the function at previous.
 
 // How it stops, by default: when f (previous) is zero, when the step is at
-// most epsilon |current|, or when the step no longer shrinks while it is at
-// most sqrt (epsilon) |current|. Near a simple root, a converging step shrinks
-// quadratically: one that doesn't is the rounding noise of the function, and
-// current is then as accurate as the function allows. The test against
-// epsilon |current| alone is never met when that noise is larger, and the
-// iterates cycle.
-    template <std::floating_point Value, class FunctionResult>
-    bool
-newton_default_converged (
-      Value          const& current
-    , Value          const& previous
-    , Value          const& before_previous
-    , FunctionResult const& f
-){
-        using std::fabs, std::sqrt;
-        constexpr auto
-    epsilon = std::numeric_limits <Value>::epsilon ();
-        auto const
-    step = fabs (current - previous);
-        auto const
-    previous_step = fabs (previous - before_previous);
-    return
-           f == 0
-        or step <= epsilon * fabs (current)
-        or (step >= previous_step and step <= sqrt (epsilon) * fabs (current))
-    ;
+// most epsilon m, or when the step no longer shrinks while it is at most
+// sqrt (epsilon) m, where m = max (|current|, scale). Near a simple root, a
+// converging step shrinks quadratically: one that doesn't is the rounding
+// noise of the function, and current is then as accurate as the function
+// allows. The test against epsilon m alone is never met when that noise is
+// larger, and the iterates cycle.
+//
+// The scale makes the test absolute below it. Without it, near a root at 0,
+// where the noise of the function is absolute, the steps exceed
+// sqrt (epsilon) |current|, and the test is never met. Choose it so that
+// sqrt (epsilon) scale exceeds the noise of the root: e.g. 1e5 for a pressure
+// in Pa whose noise is 1e-6 Pa.
+    template <std::floating_point Value>
+    constexpr auto
+make_newton_converged (Value const& scale = 0) noexcept
+{
+    return [=] <class FunctionResult> (
+          Value          const& current
+        , Value          const& previous
+        , Value          const& before_previous
+        , FunctionResult const& f
+    ){
+            using std::fabs, std::fmax, std::sqrt;
+            constexpr auto
+        epsilon = std::numeric_limits <Value>::epsilon ();
+            auto const
+        magnitude = fmax (fabs (current), scale);
+            auto const
+        step = fabs (current - previous);
+            auto const
+        previous_step = fabs (previous - before_previous);
+        return
+               f == 0
+            or step <= epsilon * magnitude
+            or (step >= previous_step and step <= sqrt (epsilon) * magnitude)
+        ;
+    };
 }
 
 // What options it can take
@@ -247,13 +258,17 @@ newton_options_t
 {
         int
     maximum_iterations = 100;
+    // The scale of the default convergence test, given when the options are
+    // initialized ({ .scale = 1e5 }): converged is made from it then.
+        Value
+    scale = 0;
         std::function <bool (
           Value const&
         , Value const&
         , Value const&
         , FunctionResult const&
     )>
-    converged = &newton_default_converged <Value, FunctionResult>;
+    converged = make_newton_converged (scale);
 };
 
 // What it might throw
@@ -549,6 +564,8 @@ brent_options_t
     // An absolute tolerance on the root, used by the default convergence test
     // and by Brent's steps: near the root, no step is shorter than
     // 2 epsilon |b| + tolerance / 2.
+    // Give it when the options are initialized ({ .tolerance = 1e-6 }): the
+    // default convergence test is made from it then.
         Value
     tolerance = 0;
     // Called with the best estimate, the other end of the bracket, and the
@@ -929,56 +946,64 @@ info::data
 } // namespace info::data
 
 // The default test of the multidimensional Newton methods: that of the
-// one-dimensional ones (newton_default_converged), with the Euclidean norms of
+// one-dimensional ones (make_newton_converged), with the Euclidean norms of
 // the steps and of current, and f (previous) zero in every component.
     template <std::size_t Size, std::floating_point Value>
-    bool
-default_multidimensional_newton_convergence_test (
-      std::array <Value, Size> const& current
-    , std::array <Value, Size> const& previous
-    , std::array <Value, Size> const& before_previous
-    , std::array <Value, Size> const& f
-){
-        using std::sqrt;
-        auto
-    difference = std::array <Value, Size> {};
-        auto
-    previous_difference = std::array <Value, Size> {};
-        auto
-    f_is_zero = true;
-    for (std::size_t i = 0; i < Size; ++i)
-    {
-        difference[i] = current[i] - previous[i];
-        previous_difference[i] = previous[i] - before_previous[i];
-        f_is_zero = f_is_zero and f[i] == 0;
-    }
-        constexpr auto
-    epsilon = std::numeric_limits <Value>::epsilon ();
-        auto const
-    step = detail::euclidean_norm (difference);
-        auto const
-    previous_step = detail::euclidean_norm (previous_difference);
-        auto const
-    norm = detail::euclidean_norm (current);
-    return
-           f_is_zero
-        or step <= epsilon * norm
-        or (step >= previous_step and step <= sqrt (epsilon) * norm)
-    ;
+    constexpr auto
+make_multidimensional_newton_converged (Value const& scale = 0) noexcept
+{
+    return [=] (
+          std::array <Value, Size> const& current
+        , std::array <Value, Size> const& previous
+        , std::array <Value, Size> const& before_previous
+        , std::array <Value, Size> const& f
+    ){
+            using std::fmax, std::sqrt;
+            auto
+        difference = std::array <Value, Size> {};
+            auto
+        previous_difference = std::array <Value, Size> {};
+            auto
+        f_is_zero = true;
+        for (std::size_t i = 0; i < Size; ++i)
+        {
+            difference[i] = current[i] - previous[i];
+            previous_difference[i] = previous[i] - before_previous[i];
+            f_is_zero = f_is_zero and f[i] == 0;
+        }
+            constexpr auto
+        epsilon = std::numeric_limits <Value>::epsilon ();
+            auto const
+        step = detail::euclidean_norm (difference);
+            auto const
+        previous_step = detail::euclidean_norm (previous_difference);
+            auto const
+        magnitude = fmax (detail::euclidean_norm (current), scale);
+        return
+               f_is_zero
+            or step <= epsilon * magnitude
+            or (step >= previous_step and step <= sqrt (epsilon) * magnitude)
+        ;
+    };
 }
+
     template <std::size_t Size, class Value>
     struct
 multidimensional_newton_options_t
 {
         int
     maximum_iterations = 100;
+    // The scale of the default convergence test, given when the options are
+    // initialized: converged is made from it then.
+        Value
+    scale = 0;
         std::function <bool (
           std::array <Value, Size> const&
         , std::array <Value, Size> const&
         , std::array <Value, Size> const&
         , std::array <Value, Size> const&
     )>
-    converged = &default_multidimensional_newton_convergence_test <Size, Value>;
+    converged = make_multidimensional_newton_converged <Size> (scale);
 };
 
 //------------------------------------------------------------------------------

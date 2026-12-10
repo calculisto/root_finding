@@ -2,6 +2,8 @@
 #include "../include/calculisto/root_finding/root_finding.hpp"
     using namespace calculisto::root_finding;
 #include <algorithm>
+#include <bit>
+#include <cstdint>
 #include <cmath>
 #include <limits>
 #include <ranges>
@@ -281,7 +283,7 @@ TEST_CASE("Newton's default convergence test")
         auto const
     converged = [] (double current, double previous, double before, double f)
     {
-        return newton_default_converged (current, previous, before, f);
+        return make_newton_converged <double> () (current, previous, before, f);
     };
     SUBCASE("f is zero")
     {
@@ -312,6 +314,20 @@ TEST_CASE("Newton's default convergence test")
         CHECK(converged (4., 4. + 0x1p-24, 4., 1.));
         CHECK(not converged (4., 4. + 0x1p-23, 4., 1.));
     }
+    SUBCASE("relative to the scale below it")
+    {
+            auto const
+        scaled = make_newton_converged (4.);
+        CHECK(scaled (0., 0x1p-50, infinity, 1.));
+        CHECK(not scaled (0., 0x1p-49, infinity, 1.));
+        CHECK(scaled (0., 0x1p-24, 0., 1.));
+        CHECK(not scaled (0., 0x1p-23, 0., 1.));
+        // Above the scale, relative to current.
+        CHECK(scaled (8., 8. + 0x1p-49, infinity, 1.));
+        CHECK(not scaled (8., 8. + 0x1p-48, infinity, 1.));
+        // Without a scale, not even a tiny step.
+        CHECK(not converged (0., 0x1p-500, infinity, 1.));
+    }
     SUBCASE("multidimensional")
     {
             using
@@ -323,7 +339,7 @@ TEST_CASE("Newton's default convergence test")
             , vector const& before
             , vector const& f
         ){
-            return default_multidimensional_newton_convergence_test (
+            return make_multidimensional_newton_converged <2, double> () (
                   current
                 , previous
                 , before
@@ -357,6 +373,97 @@ TEST_CASE("Newton's default convergence test")
             , one
             , nonzero
         ));
+        // Relative to the scale below it.
+            auto const
+        scaled = make_multidimensional_newton_converged <2> (4.);
+            auto const
+        zero = vector { 0., 0. };
+        CHECK(scaled (zero, { 0., 0x1p-50 }, infinities, nonzero));
+        CHECK(not scaled (zero, { 0., 0x1p-49 }, infinities, nonzero));
+        CHECK(scaled (zero, { 0., 0x1p-24 }, zero, nonzero));
+        CHECK(not scaled (zero, { 0., 0x1p-23 }, zero, nonzero));
+        CHECK(scaled ({ 8., 0. }, { 8., 0x1p-49 }, infinities, nonzero));
+        CHECK(not scaled ({ 8., 0. }, { 8., 0x1p-48 }, infinities, nonzero));
+        CHECK(not converged_2 (zero, { 0., 0x1p-500 }, infinities, nonzero));
+    }
+}
+// x plus a deterministic noise of at most 3e-12, absolute: the rounding of a
+// function near a root at 0. Without a scale, Newton's method cycles in the
+// noise; with one such that sqrt (epsilon) scale exceeds the noise, it stops
+// there.
+// The value of a double or of a dual.
+    double
+value_of (double x)
+{
+    return x;
+}
+    template <std::size_t N>
+    double
+value_of (calculisto::automatic_differentiation::dual_t <N> const& x)
+{
+    return x.value;
+}
+
+    double
+noise (double x)
+{
+    return 1e-12 * (double (std::bit_cast <std::uint64_t> (x) % 7) - 3);
+}
+
+TEST_CASE("Newton's scale near a root at 0")
+{
+        auto const
+    noisy = [] (auto const& x) { return x + noise (value_of (x)); };
+        auto const
+    one = [] (double) { return 1.; };
+        using
+    vector = std::array <double, 2>;
+        auto const
+    noisy_2 = [] (auto const& x)
+    {
+        return std::array {
+              x[0] + noise (value_of (x[0]))
+            , x[1] + noise (value_of (x[1]))
+        };
+    };
+        auto const
+    noisy_2_values = [&] (vector const& x) { return noisy_2 (x); };
+        auto const
+    identity = [] (vector const&)
+    {
+        return jacobian_t <double, 2> {{ { 1., 0. }, { 0., 1. } }};
+    };
+    for (auto const x0: { 1., -0.7, 1e-3, 3e5 })
+    {
+        CAPTURE(x0);
+            auto const
+        x0_2 = vector { x0, -x0 };
+        CHECK_THROWS_AS(newton (noisy, one, x0), newton_no_convergence_e);
+        CHECK_THROWS_AS(newton (noisy, x0), newton_no_convergence_e);
+        CHECK_THROWS_AS(newton (noisy_2, x0_2), newton_no_convergence_e);
+        CHECK_THROWS_AS(
+              newton (noisy_2_values, identity, x0_2)
+            , newton_no_convergence_e
+        );
+        // sqrt (epsilon) 1e-6 is 1.5e-14, below the noise.
+        CHECK_THROWS_AS(
+              newton (noisy, one, x0, { .scale = 1e-6 })
+            , newton_no_convergence_e
+        );
+        CHECK(fabs (newton (noisy, one, x0, { .scale = 1e-3 })) <= 3e-12);
+        CHECK(fabs (newton (noisy, x0, { .scale = 1e-3 })) <= 3e-12);
+        for (auto const x: newton (noisy_2, x0_2, { .scale = 1e-3 }))
+        {
+            CHECK(fabs (x) <= 3e-12);
+        }
+        for (auto const x: newton (
+              noisy_2_values
+            , identity
+            , x0_2
+            , { .scale = 1e-3 }
+        )){
+            CHECK(fabs (x) <= 3e-12);
+        }
     }
 }
 // -----------------------------------------------------------------------------
