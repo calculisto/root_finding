@@ -242,7 +242,7 @@ make_newton_converged (Value const& scale = 0) noexcept
         , Value          const& previous
         , Value          const& before_previous
         , FunctionResult const& f
-    ){
+    ) noexcept (noexcept (f == 0)) {
             using std::fabs, std::fmax, std::sqrt;
             constexpr auto
         epsilon = std::numeric_limits <Value>::epsilon ();
@@ -601,15 +601,15 @@ brent_tag_t
 // there: it stops when f (b) == 0 or |c - b| / 2 <= 2 epsilon |b| +
 // tolerance / 2.
     template <std::floating_point Value>
-    auto
-make_brent_converged (Value const& tolerance = 0)
+    constexpr auto
+make_brent_converged (Value const& tolerance = 0) noexcept
 {
     return [=] <class FunctionResult> (
           Value const&          best
         , Value const&          other
         , FunctionResult const& f_best
         , FunctionResult const& /* f_other */
-    ){
+    ) noexcept (noexcept (f_best == 0)) {
             using std::fabs;
         return
                f_best == 0
@@ -1083,7 +1083,7 @@ make_multidimensional_newton_converged (Value const& scale = 0) noexcept
         , std::array <Value, Size> const& previous
         , std::array <Value, Size> const& before_previous
         , std::array <Value, Size> const& f
-    ){
+    ) noexcept {
             using std::fmax, std::sqrt;
             auto
         difference = std::array <Value, Size> {};

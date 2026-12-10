@@ -341,6 +341,43 @@ static_assert (
 static_assert (brent_accepts_ends <floating_point_only_t, double>);
 static_assert (not brent_accepts_ends <floating_point_only_t, int>);
 
+// The convergence tests have no precondition: they are noexcept, as are the
+// functions making them, unless comparing the value of the function with 0
+// can throw. The methods throw on a failure.
+    struct
+throwing_comparison_t
+{
+        friend bool
+    operator == (throwing_comparison_t, int)
+    {
+        return false;
+    }
+};
+static_assert (noexcept (make_newton_converged (1.)));
+static_assert (noexcept (make_newton_converged (1.) (1., 1., 1., 1.)));
+static_assert (noexcept (make_newton_converged (1.f) (1.f, 1.f, 1.f, 1.)));
+static_assert (not noexcept (
+    make_newton_converged (1.) (1., 1., 1., throwing_comparison_t {})
+));
+static_assert (noexcept (make_multidimensional_newton_converged <2> (1.)));
+static_assert (noexcept (make_multidimensional_newton_converged <2> (1.) (
+      std::array { 1., 1. }
+    , std::array { 1., 1. }
+    , std::array { 1., 1. }
+    , std::array { 1., 1. }
+)));
+static_assert (noexcept (make_brent_converged (1.)));
+static_assert (noexcept (make_brent_converged (1.) (1., 1., 1., 1.)));
+static_assert (not noexcept (make_brent_converged (1.) (
+      1.
+    , 1.
+    , throwing_comparison_t {}
+    , throwing_comparison_t {}
+)));
+static_assert (not noexcept (newton (f1, df1, 1.)));
+static_assert (not noexcept (newton (f1, 1.)));
+static_assert (not noexcept (brent (f1, 0., 1.)));
+
 // The default convergence tests, at their boundaries (dyadic values: every
 // difference is exact). For a double, epsilon is 2^-52 and sqrt (epsilon)
 // 2^-26.
