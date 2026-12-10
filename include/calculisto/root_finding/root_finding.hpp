@@ -231,8 +231,8 @@ newton_default_converged (
     previous_step = fabs (previous - before_previous);
     return
            f == 0
-        || step <= epsilon * fabs (current)
-        || (step >= previous_step && step <= sqrt (epsilon) * fabs (current))
+        or step <= epsilon * fabs (current)
+        or (step >= previous_step and step <= sqrt (epsilon) * fabs (current))
     ;
 }
 
@@ -343,15 +343,15 @@ info::data
               = std::invoke_result_t <Derivative&, Value const&>
     >
     requires
-           std::invocable <Function&, Value const&>
-        && std::invocable <Derivative&, Value const&>
-        && requires (
+            std::invocable <Function&, Value const&>
+        and std::invocable <Derivative&, Value const&>
+        and requires (
               Value& v
             , FunctionResult const& f
             , DerivativeResult const& df
-           ){
-            v -= f / df;
-           }
+            ){
+                v -= f / df;
+            }
     auto
 newton (
       Function&&       function
@@ -429,15 +429,15 @@ newton (
         , info_tag_t InfoTag = info::tag::none
     >
     requires
-           std::floating_point <Value>
-        && std::convertible_to <
+            std::floating_point <Value>
+        and std::convertible_to <
               std::invoke_result_t <
                   Function&
                 , automatic_differentiation::dual_t <1, Value> const&
               >
             , automatic_differentiation::dual_t <1, Value>
-           >
-        && requires (Value& v) { v -= v / v; }
+            >
+        and requires (Value& v) { v -= v / v; }
     auto
 newton (
       Function&&       function
@@ -528,7 +528,7 @@ make_brent_converged (Value const& tolerance = 0)
             using std::fabs;
         return
                f_best == 0
-            || fabs (other - best) / 2
+            or fabs (other - best) / 2
                <= 2 * std::numeric_limits <Value>::epsilon () * fabs (best)
                 + tolerance / 2
         ;
@@ -626,8 +626,8 @@ info::data
         , class FunctionResult = std::invoke_result_t <Function&, Value const&>
     >
     requires
-           std::invocable <Function&, Value const&>
-        && std::floating_point <FunctionResult>
+            std::invocable <Function&, Value const&>
+        and std::floating_point <FunctionResult>
     auto
 brent (
       Function&& function
@@ -647,7 +647,7 @@ brent (
         auto const
     same_sign = [] (FunctionResult const& x, FunctionResult const& y)
     {
-        return (x > 0 && y > 0) || (x < 0 && y < 0);
+        return (x > 0 and y > 0) or (x < 0 and y < 0);
     };
     // Evaluates f at x into fx; with info, false if it threw.
         auto
@@ -664,7 +664,7 @@ brent (
     fa = FunctionResult {};
         auto
     fb = FunctionResult {};
-    if (not evaluate (a, fa) || not evaluate (b, fb))
+    if (not evaluate (a, fa) or not evaluate (b, fb))
     {
         return outcome.result (b);
     }
@@ -721,7 +721,7 @@ brent (
         tol1 = 2 * epsilon * fabs (b) + options.tolerance / 2;
             auto const
         xm = (c - b) / 2;
-        if (fabs (e) < tol1 || fabs (fa) <= fabs (fb))
+        if (fabs (e) < tol1 or fabs (fa) <= fabs (fb))
         {
             // Bisection.
             d = xm;
@@ -768,7 +768,7 @@ brent (
             inside = 2 * p < 3 * xm * q - fabs (tol1 * q);
                 auto const
             shrinking = p < fabs (e_before * q / 2);
-            if (inside && shrinking)
+            if (inside and shrinking)
             {
                 // Accept the interpolation.
                 d = static_cast <Value> (p / q);
@@ -820,8 +820,7 @@ detail
         std::array <Value, Size>
     values (
         std::array <automatic_differentiation::dual_t <N, Value>, Size> const& x
-    )
-    {
+    ){
             auto
         r = std::array <Value, Size> {};
         for (std::size_t i = 0; i < Size; ++i)
@@ -951,7 +950,7 @@ default_multidimensional_newton_convergence_test (
     {
         difference[i] = current[i] - previous[i];
         previous_difference[i] = previous[i] - before_previous[i];
-        f_is_zero = f_is_zero && f[i] == 0;
+        f_is_zero = f_is_zero and f[i] == 0;
     }
         constexpr auto
     epsilon = std::numeric_limits <Value>::epsilon ();
@@ -963,8 +962,8 @@ default_multidimensional_newton_convergence_test (
     norm = detail::euclidean_norm (current);
     return
            f_is_zero
-        || step <= epsilon * norm
-        || (step >= previous_step && step <= sqrt (epsilon) * norm)
+        or step <= epsilon * norm
+        or (step >= previous_step and step <= sqrt (epsilon) * norm)
     ;
 }
     template <std::size_t Size, class Value>
@@ -991,8 +990,8 @@ multidimensional_newton_options_t
         , info_tag_t InfoTag = info::tag::none
     >
     requires
-           std::floating_point <Value>
-        && std::convertible_to <
+            std::floating_point <Value>
+        and std::convertible_to <
               std::invoke_result_t <
                   Function&
                 , std::array <
@@ -1001,7 +1000,7 @@ multidimensional_newton_options_t
                   > const&
               >
             , std::array <automatic_differentiation::dual_t <Size, Value>, Size>
-           >
+            >
     auto
 newton (
       Function&& function
@@ -1095,8 +1094,7 @@ newton (
             , previous
             , before_previous
             , current_f
-        ))
-        {
+        )){
             return outcome.result (current_value);
         }
     }
@@ -1113,14 +1111,14 @@ newton (
         , info_tag_t InfoTag = info::tag::none
     >
     requires (
-           std::convertible_to <
+            std::convertible_to <
               std::invoke_result_t <Function&, std::array <Value, Size> const&>
             , std::array <Value, Size>
-           >
-        && std::convertible_to <
+            >
+        and std::convertible_to <
               std::invoke_result_t <Jacobian&, std::array <Value, Size> const&>
             , jacobian_t <Value, Size>
-           >
+            >
     )
     auto
 newton (

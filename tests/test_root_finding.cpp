@@ -77,7 +77,7 @@ df4 = [] (double) { throw int {}; return 1.; };
     bool
 cvg1 (double current, double previous, double, double f)
 {
-    return f == 0 || fabs (current - previous) < 1e-12;
+    return f == 0 or fabs (current - previous) < 1e-12;
 }
 // The methods call the function (and the derivative or the Jacobian) several
 // times, so as an lvalue: a function callable only as an rvalue is rejected,
@@ -860,7 +860,7 @@ TEST_CASE("Brent")
             // root of f in floating point (x^9 underflows near 0).
             CHECK((
                    c.f (x) == 0
-                || fabs (x - c.root)
+                or fabs (x - c.root)
                    <= 4 * std::numeric_limits <double>::epsilon ()
                       * fabs (c.root)
             ));
@@ -890,8 +890,8 @@ TEST_CASE("Brent")
                 CAPTURE(best);
                 CAPTURE(other);
                 // A sign change, the best estimate the smaller value.
-                CHECK(not (f_best > 0 && f_other > 0));
-                CHECK(not (f_best < 0 && f_other < 0));
+                CHECK(not (f_best > 0 and f_other > 0));
+                CHECK(not (f_best < 0 and f_other < 0));
                 CHECK(fabs (f_best) <= fabs (f_other));
                 CHECK(std::min (c.a, c.b) <= std::min (best, other));
                 CHECK(std::max (best, other) <= std::max (c.a, c.b));
@@ -1015,7 +1015,7 @@ TEST_CASE("Brent")
             , 10.
             , { .converged = [] (double b, double c, double fb, double)
                 {
-                    return fb == 0 || fabs (b - c) < 1e-8;
+                    return fb == 0 or fabs (b - c) < 1e-8;
                 }
               }
         );
@@ -1509,7 +1509,7 @@ TEST_CASE("Multidimensional Newton with jacobian")
         relative_change = change / std::hypot (current[0], current[1]);
         return
                relative_change < 1e-6
-            || (result[0] == 0 && result[1] == 0)
+            or (result[0] == 0 and result[1] == 0)
         ;
     };
     SUBCASE("newton, with custom convergence criterion")
