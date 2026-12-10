@@ -195,6 +195,31 @@ detail
             }
         }
     };
+
+    // The result of calling a Function lvalue with a Value: no type unless
+    // Value is a floating-point type. A default template argument using it
+    // never calls the function with another type: that would instantiate
+    // the body of a generic function, which can fail to compile (e.g. with
+    // options given where the initial guess is expected), instead of
+    // discarding the template.
+        template <class Function, class Value>
+        struct
+    floating_point_result
+    {};
+
+        template <class Function, std::floating_point Value>
+        requires std::invocable <Function&, Value const&>
+        struct
+    floating_point_result <Function, Value>
+    {
+            using
+        type = std::invoke_result_t <Function&, Value const&>;
+    };
+
+        template <class Function, class Value>
+        using
+    floating_point_result_t
+        = typename floating_point_result <Function, Value>::type;
 } // namespace detail
 
 //------------------------------------------------------------------------------
@@ -353,9 +378,10 @@ info::data
         , class Derivative
         , std::floating_point Value
         , info_tag_t InfoTag = info::tag::none
-        , class FunctionResult = std::invoke_result_t <Function&, Value const&>
+        , class FunctionResult
+              = detail::floating_point_result_t <Function, Value>
         , class DerivativeResult
-              = std::invoke_result_t <Derivative&, Value const&>
+              = detail::floating_point_result_t <Derivative, Value>
     >
     requires
             std::invocable <Function&, Value const&>
@@ -640,7 +666,8 @@ info::data
           class Function
         , std::floating_point Value
         , info_tag_t InfoTag = info::tag::none
-        , class FunctionResult = std::invoke_result_t <Function&, Value const&>
+        , class FunctionResult
+              = detail::floating_point_result_t <Function, Value>
     >
     requires
             std::invocable <Function&, Value const&>

@@ -273,6 +273,62 @@ static_assert (
     not multidimensional_newton_accepts <rvalue_only_t <identity_t>>
 );
 
+// Asking whether a method accepts arguments never instantiates the body of a
+// generic function with arguments it wasn't written for, which can fail to
+// compile: e.g. the options of newton with automatic differentiation, given
+// where newton with a derivative expects its initial guess, or integer ends
+// for brent.
+    struct
+square_minus_two_t
+{
+        auto
+    operator () (auto const& x) const
+    {
+        return x * x - 2.;
+    }
+};
+    struct
+floating_point_only_t
+{
+        auto
+    operator () (auto const& x) const
+    {
+            using
+        value_t = std::remove_cvref_t <decltype (x)>;
+        static_assert (std::floating_point <value_t>);
+        return x;
+    }
+};
+    template <class F>
+    concept
+newton_accepts_options = requires (
+      F f
+    , newton_options_t <double, double, double> const& options
+){
+    newton (f, 1., options);
+};
+    template <class F, class V>
+    concept
+newton_with_derivative_accepts_guess = requires (F f, V v)
+{
+    newton (f, f, v);
+};
+    template <class F, class V>
+    concept
+brent_accepts_ends = requires (F f, V v)
+{
+    brent (f, v, v);
+};
+static_assert (newton_accepts_options <square_minus_two_t>);
+static_assert (
+    newton_with_derivative_accepts_guess <floating_point_only_t, double>
+);
+static_assert (
+    not newton_with_derivative_accepts_guess <floating_point_only_t, int>
+);
+static_assert (brent_accepts_ends <floating_point_only_t, double>);
+static_assert (not brent_accepts_ends <floating_point_only_t, int>);
+
 // The default convergence tests, at their boundaries (dyadic values: every
 // difference is exact). For a double, epsilon is 2^-52 and sqrt (epsilon)
 // 2^-26.
