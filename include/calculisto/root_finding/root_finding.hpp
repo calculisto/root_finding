@@ -1384,4 +1384,280 @@ newton (
     );
     return outcome.result (current);
 }
+
+//------------------------------------------------------------------------------
+// Optional arguments: an interface for functions that find roots with these
+// methods. After their own arguments, they take an initial guess (one or more
+// floating-point values), the options of the method and the info to return,
+// in that order, each of which may be omitted:
+//     inverse (x, y)
+//     inverse (x, y, guess)
+//     inverse (x, y, options)
+//     inverse (x, y, info)
+//     inverse (x, y, guess, options)
+//     inverse (x, y, guess, info)
+//     inverse (x, y, options, info)
+//     inverse (x, y, guess, options, info)
+// Such a function takes the optional arguments as a pack, constrained with
+// optional_arguments, and passes them to with_optional_arguments.
+
+// Stands for the options that weren't given: the solver then uses the
+// method's default ones.
+    struct
+default_options_t
+{};
+
+// Whether T is the options of a method.
+    template <class T>
+    struct
+is_newton_options
+    : std::false_type
+{};
+
+    template <class Value, class FunctionResult, class DerivativeResult>
+    struct
+is_newton_options <newton_options_t <Value, FunctionResult, DerivativeResult>>
+    : std::true_type
+{};
+
+    template <class T>
+    inline constexpr bool
+is_newton_options_v = is_newton_options <T>::value;
+
+    template <class T>
+    struct
+is_brent_options
+    : std::false_type
+{};
+
+    template <class Value, class FunctionResult>
+    struct
+is_brent_options <brent_options_t <Value, FunctionResult>>
+    : std::true_type
+{};
+
+    template <class T>
+    inline constexpr bool
+is_brent_options_v = is_brent_options <T>::value;
+
+    template <class T>
+    struct
+is_multidimensional_newton_options
+    : std::false_type
+{};
+
+    template <std::size_t Size, class Value>
+    struct
+is_multidimensional_newton_options <
+    multidimensional_newton_options_t <Size, Value>
+>
+    : std::true_type
+{};
+
+    template <class T>
+    inline constexpr bool
+is_multidimensional_newton_options_v
+    = is_multidimensional_newton_options <T>::value;
+
+    namespace
+detail
+{
+    // The tag of an info, and whether T is one.
+        template <class T>
+        struct
+    info_tag_of
+    {
+            static constexpr info_tag_t
+        value = info::tag::none;
+            static constexpr bool
+        is_info = false;
+    };
+
+        template <info_tag_t InfoTag>
+        struct
+    info_tag_of <info_t <InfoTag>>
+    {
+            static constexpr info_tag_t
+        value = InfoTag;
+            static constexpr bool
+        is_info = true;
+    };
+
+    // Where the optional arguments are: the number of values of the guess
+    // given (0 if omitted), whether the options and the info are given, and
+    // whether the arguments are in the order of the interface.
+        struct
+    optional_arguments_layout_t
+    {
+            std::size_t
+        guess_count;
+            bool
+        has_options;
+            bool
+        has_info;
+            bool
+        valid;
+    };
+
+        template <
+              std::size_t GuessCount
+            , template <class> class IsOptions
+            , class... Optional
+        >
+        consteval optional_arguments_layout_t
+    optional_arguments_layout ()
+    {
+        // One more element than arguments, so that none is empty.
+            bool const
+        is_guess [] = {
+              std::floating_point <std::remove_cvref_t <Optional>>...
+            , false
+        };
+            bool const
+        is_options [] = {
+              IsOptions <std::remove_cvref_t <Optional>>::value...
+            , false
+        };
+            bool const
+        is_info [] = {
+              info_tag_of <std::remove_cvref_t <Optional>>::is_info...
+            , false
+        };
+            auto
+        count = sizeof... (Optional);
+            bool const
+        has_info = count > 0 and is_info [count - 1];
+        count -= has_info;
+            bool const
+        has_options = count > 0 and is_options [count - 1];
+        count -= has_options;
+            auto
+        valid = count == 0 or count == GuessCount;
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            valid = valid and is_guess [i];
+        }
+        return { count, has_options, has_info, valid };
+    }
+} // namespace detail
+
+// The optional arguments of a function whose guess has GuessCount values, and
+// whose method takes the options recognized by IsOptions (e.g.
+// is_newton_options).
+    template <
+          std::size_t GuessCount
+        , template <class> class IsOptions
+        , class... Optional
+    >
+    concept
+optional_arguments = detail::optional_arguments_layout <
+      GuessCount
+    , IsOptions
+    , Optional...
+> ().valid;
+
+// The tag of the info given, info::tag::none if omitted: what the function
+// returns depends on it.
+    template <class... Optional>
+    inline constexpr info_tag_t
+optional_info_tag = []
+{
+        auto
+    tag = info::tag::none;
+    ((tag = detail::info_tag_of <std::remove_cvref_t <Optional>>::value), ...);
+    return tag;
+} ();
+
+    namespace
+detail
+{
+    // The guess, the options and the info, in a tuple: the values given, or
+    // the guess computed by default_guess (a tuple of its values),
+    // default_options_t and info::none.
+        template <
+              std::size_t GuessCount
+            , template <class> class IsOptions
+            , class... Optional
+        >
+        requires optional_arguments <GuessCount, IsOptions, Optional...>
+        auto
+    complete_optional_arguments (
+          auto const& default_guess
+        , Optional const&... optional
+    ){
+            constexpr auto
+        layout = optional_arguments_layout <
+              GuessCount
+            , IsOptions
+            , Optional...
+        > ();
+            auto const
+        given = std::forward_as_tuple (optional...);
+            auto const
+        guess = [&]
+        {
+            if constexpr (layout.guess_count == 0)
+            {
+                return default_guess ();
+            }
+            else
+            {
+                return [&] <std::size_t... I> (std::index_sequence <I...>)
+                {
+                    return std::tuple { std::get <I> (given)... };
+                } (std::make_index_sequence <GuessCount> {});
+            }
+        } ();
+            auto const
+        options = [&]
+        {
+            if constexpr (layout.has_options)
+            {
+                return std::get <layout.guess_count> (given);
+            }
+            else
+            {
+                return default_options_t {};
+            }
+        } ();
+            auto const
+        info = [&]
+        {
+            if constexpr (layout.has_info)
+            {
+                return std::get <sizeof... (Optional) - 1> (given);
+            }
+            else
+            {
+                return info::none;
+            }
+        } ();
+        return std::tuple_cat (guess, std::tuple { options, info });
+    }
+} // namespace detail
+
+// Calls solver with the guess, the options and the info: those given in
+// optional, or else the guess computed by default_guess (a function giving a
+// tuple of its values, called only if the guess is omitted),
+// default_options_t {} and info::none.
+    template <
+          std::size_t GuessCount
+        , template <class> class IsOptions
+        , class... Optional
+    >
+    requires optional_arguments <GuessCount, IsOptions, Optional...>
+    auto
+with_optional_arguments (
+      auto const& solver
+    , auto const& default_guess
+    , Optional const&... optional
+){
+    return std::apply (
+          solver
+        , detail::complete_optional_arguments <GuessCount, IsOptions> (
+              default_guess
+            , optional...
+          )
+    );
+}
 } // namespace calculisto::root_finding

@@ -12,6 +12,8 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <type_traits>
 #include <vector>
     using std::cos, std::sin, std::pow, std::exp, std::atan, std::fabs;
 
@@ -2160,5 +2162,223 @@ TEST_CASE("Exceptions")
         CHECK(e->b == 2.);
         CHECK(e->f_a == 2.);
         CHECK(e->f_b == 5.);
+    }
+}
+// -----------------------------------------------------------------------------
+// Two functions of the optional arguments' interface: the square root, by
+// Newton's method from a guess, and the cube root, by Brent's method from a
+// bracket (a guess of two values). Each counts the calls of its default
+// guess.
+    namespace
+optional_arguments_test
+{
+        auto
+    default_guesses = 0;
+
+        template <class... Optional>
+        requires optional_arguments <1, is_newton_options, Optional...>
+        auto
+    square_root (double x, Optional const&... optional)
+    {
+        return with_optional_arguments <1, is_newton_options> (
+              [&] (double guess, auto const& options, auto const& info)
+              {
+                      auto const
+                  f = [=] (double y) { return y * y - x; };
+                      auto const
+                  df = [] (double y) { return 2 * y; };
+                  if constexpr (std::same_as <
+                        std::remove_cvref_t <decltype (options)>
+                      , default_options_t
+                  >){
+                      return newton (f, df, guess, {}, info);
+                  }
+                  else
+                  {
+                      return newton (f, df, guess, options, info);
+                  }
+              }
+            , [&]
+              {
+                  ++default_guesses;
+                  return std::tuple { x };
+              }
+            , optional...
+        );
+    }
+
+        template <class... Optional>
+        requires optional_arguments <2, is_brent_options, Optional...>
+        auto
+    cube_root (double x, Optional const&... optional)
+    {
+        return with_optional_arguments <2, is_brent_options> (
+              [&] (double a, double b, auto const& options, auto const& info)
+              {
+                      auto const
+                  f = [=] (double y) { return y * y * y - x; };
+                  if constexpr (std::same_as <
+                        std::remove_cvref_t <decltype (options)>
+                      , default_options_t
+                  >){
+                      return brent (f, a, b, {}, info);
+                  }
+                  else
+                  {
+                      return brent (f, a, b, options, info);
+                  }
+              }
+            , [&]
+              {
+                  ++default_guesses;
+                  return std::tuple { 0., x + 1 };
+              }
+            , optional...
+        );
+    }
+
+        template <class... Arguments>
+        concept
+    square_root_accepts = requires (Arguments const&... arguments)
+    {
+        square_root (arguments...);
+    };
+        template <class... Arguments>
+        concept
+    cube_root_accepts = requires (Arguments const&... arguments)
+    {
+        cube_root (arguments...);
+    };
+
+        using
+    d = double;
+        using
+    newton_t = newton_options_t <double, double, double>;
+        using
+    brent_t = brent_options_t <double, double>;
+        using
+    multidimensional_t = multidimensional_newton_options_t <2, double>;
+        using
+    evaluations_t = decltype (info::evaluations);
+        using
+    convergence_t = decltype (info::convergence);
+
+    // Every form, in the order guess, options, info.
+    static_assert (square_root_accepts <d>);
+    static_assert (square_root_accepts <d, d>);
+    static_assert (square_root_accepts <d, float>);
+    static_assert (square_root_accepts <d, newton_t>);
+    static_assert (square_root_accepts <d, evaluations_t>);
+    static_assert (square_root_accepts <d, d, newton_t>);
+    static_assert (square_root_accepts <d, d, evaluations_t>);
+    static_assert (square_root_accepts <d, newton_t, evaluations_t>);
+    static_assert (square_root_accepts <d, d, newton_t, evaluations_t>);
+    // Another order, too many or too few values, the options of another
+    // method, something else.
+    static_assert (not square_root_accepts <d, evaluations_t, d>);
+    static_assert (not square_root_accepts <d, newton_t, d>);
+    static_assert (not square_root_accepts <d, evaluations_t, newton_t>);
+    static_assert (not square_root_accepts <d, d, d>);
+    static_assert (not square_root_accepts <d, int>);
+    static_assert (not square_root_accepts <d, brent_t>);
+    static_assert (not square_root_accepts <d, multidimensional_t>);
+    static_assert (not square_root_accepts <d, d, newton_t, d>);
+    static_assert (
+        not square_root_accepts <d, d, newton_t, evaluations_t, evaluations_t>
+    );
+    static_assert (cube_root_accepts <d>);
+    static_assert (cube_root_accepts <d, d, d>);
+    static_assert (cube_root_accepts <d, brent_t>);
+    static_assert (cube_root_accepts <d, convergence_t>);
+    static_assert (cube_root_accepts <d, d, d, brent_t, convergence_t>);
+    static_assert (not cube_root_accepts <d, d>);
+    static_assert (not cube_root_accepts <d, d, d, d>);
+    static_assert (not cube_root_accepts <d, newton_t>);
+    static_assert (not cube_root_accepts <d, d, brent_t>);
+
+    // The traits.
+    static_assert (is_newton_options_v <newton_t>);
+    static_assert (
+        is_newton_options_v <newton_options_t <float, float, float>>
+    );
+    static_assert (not is_newton_options_v <brent_t>);
+    static_assert (not is_newton_options_v <double>);
+    static_assert (is_brent_options_v <brent_t>);
+    static_assert (not is_brent_options_v <newton_t>);
+    static_assert (is_multidimensional_newton_options_v <multidimensional_t>);
+    static_assert (not is_multidimensional_newton_options_v <newton_t>);
+
+    // The info given decides the result.
+    static_assert (optional_info_tag <> == info::tag::none);
+    static_assert (optional_info_tag <d, newton_t> == info::tag::none);
+    static_assert (optional_info_tag <evaluations_t> == info::tag::evaluations);
+    static_assert (
+        optional_info_tag <d, newton_t, convergence_t> == info::tag::convergence
+    );
+} // namespace optional_arguments_test
+
+TEST_CASE("Optional arguments")
+{
+        using namespace optional_arguments_test;
+        auto const
+    sqrt_2 = std::sqrt (2.);
+        auto const
+    cbrt_2 = std::cbrt (2.);
+    SUBCASE("the default guess only when the guess is omitted")
+    {
+        default_guesses = 0;
+        CHECK(within_ulps (square_root (2.), sqrt_2, 1));
+        CHECK(default_guesses == 1);
+        CHECK(within_ulps (square_root (2., 1.), sqrt_2, 1));
+        CHECK(within_ulps (square_root (2., 1., newton_t {}), sqrt_2, 1));
+        CHECK(within_ulps (cube_root (2., 1., 2.), cbrt_2, 1));
+        CHECK(default_guesses == 1);
+        CHECK(within_ulps (cube_root (2.), cbrt_2, 1));
+        CHECK(default_guesses == 2);
+    }
+    SUBCASE("the guess given is used")
+    {
+        // From 1.5, one step less than from 2.
+            auto const
+        from_default = square_root (2., info::evaluations).second;
+            auto const
+        from_guess = square_root (2., 1.5, info::evaluations).second;
+        CHECK(from_guess.evaluation_count < from_default.evaluation_count);
+        // A bracket without a sign change.
+        CHECK_THROWS_AS(
+              cube_root (2., 2., 3.)
+            , brent_no_sign_change_e <double, double>
+        );
+    }
+    SUBCASE("the options given are used")
+    {
+        CHECK_THROWS_AS(
+              square_root (2., newton_t { .maximum_iterations = 1 })
+            , newton_no_convergence_e <double>
+        );
+        CHECK_THROWS_AS(
+              square_root (2., 2., newton_t { .maximum_iterations = 1 })
+            , newton_no_convergence_e <double>
+        );
+        CHECK_THROWS_AS(
+              cube_root (2., brent_t { .maximum_iterations = 1 })
+            , brent_no_convergence_e <double>
+        );
+    }
+    SUBCASE("the info given is returned")
+    {
+            auto const
+        [ root, info ] = square_root (
+              2.
+            , 1.
+            , newton_t { .maximum_iterations = 1 }
+            , info::evaluations
+        );
+        CHECK(not info.converged);
+        CHECK(info.evaluation_count == 1);
+            auto const
+        [ cube, convergence ] = cube_root (2., info::convergence);
+        CHECK(within_ulps (cube, cbrt_2, 1));
+        CHECK(not convergence.convergence.empty ());
     }
 }
