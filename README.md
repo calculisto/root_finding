@@ -5,7 +5,8 @@ Brent, *Algorithms for Minimization without Derivatives*, chapter 4,
 Prentice-Hall, 1973).
 
 ## Dependencies
-- A C++20 compiler.
+- A C++20 compiler. gcc 13 rejects some uses of the methods ("info_tag_t's
+  copy constructor used before its definition"): use gcc 14 or later.
 - The [automatic_differentiation][ad] library,
   version 0.1. With CMake, if it isn't installed, CMake downloads it.
 - [CMake](https://cmake.org) 3.25 or later, to install the library or run the
