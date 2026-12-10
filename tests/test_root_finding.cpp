@@ -437,7 +437,7 @@ TEST_CASE("Newton")
     SUBCASE("newton, with options")
     {
         CHECK_THROWS_AS(
-              newton (f1, df1, 1.0, { .max_iter = 1 })
+              newton (f1, df1, 1.0, { .maximum_iterations = 1 })
             , newton_no_convergence_e
         );
     }
@@ -464,7 +464,7 @@ TEST_CASE("Newton")
               f1
             , df1
             , 1.0
-            , { .max_iter = 3 }
+            , { .maximum_iterations = 3 }
             , info::evaluations
         );
         CHECK(not info.converged);
@@ -511,7 +511,7 @@ TEST_CASE("Newton")
               f1
             , df1
             , 1.0
-            , { .max_iter = 3 }
+            , { .maximum_iterations = 3 }
             , info::convergence
         );
         CHECK(info.convergence.size () == 3);
@@ -681,7 +681,7 @@ TEST_CASE("Newton with automatic differentiation")
     SUBCASE("newton, with options")
     {
         CHECK_THROWS_AS(
-              newton (f1, 1.0, { .max_iter = 1 })
+              newton (f1, 1.0, { .maximum_iterations = 1 })
             , newton_no_convergence_e
         );
     }
@@ -706,7 +706,7 @@ TEST_CASE("Newton with automatic differentiation")
         [ result, info ] = newton (
               f1
             , 1.0
-            , { .max_iter = 3 }
+            , { .maximum_iterations = 3 }
             , info::evaluations
         );
         CHECK(not info.converged);
@@ -741,7 +741,7 @@ TEST_CASE("Newton with automatic differentiation")
         [ result, info ] = newton (
               f1
             , 1.0
-            , { .max_iter = 3 }
+            , { .maximum_iterations = 3 }
             , info::convergence
         );
         CHECK(info.convergence.size () == 3);
@@ -796,8 +796,8 @@ brent_case_t
     // The number of iterations measured with the default options (gcc and
     // clang, x86-64): a bound, as for the multidimensional Newton methods.
     // Multiple roots need about 3 times the steps of a bisection, and roots
-    // at zero go down to the underflow of f: the default max_iter must be
-    // enough for them.
+    // at zero go down to the underflow of f: the default maximum_iterations
+    // must be enough for them.
         int
     max_iterations;
 };
@@ -1064,7 +1064,7 @@ TEST_CASE("Brent")
     SUBCASE("brent with too few iterations")
     {
         CHECK_THROWS_AS(
-              brent (cases[0].f, 0., 10., { .max_iter = 1 })
+              brent (cases[0].f, 0., 10., { .maximum_iterations = 1 })
             , brent_no_convergence_e
         );
             auto const
@@ -1072,7 +1072,7 @@ TEST_CASE("Brent")
               cases[0].f
             , 0.
             , 10.
-            , { .max_iter = 3 }
+            , { .maximum_iterations = 3 }
             , info::convergence
         );
         CHECK(not info.converged);
@@ -1327,14 +1327,14 @@ TEST_CASE("Multidimensional Newton with automatic differentiation")
             auto const
         x0 = std::array { 100., 100. };
         CHECK_THROWS_AS(
-              newton (mf, x0, { .max_iter = 3 })
+              newton (mf, x0, { .maximum_iterations = 3 })
             , newton_no_convergence_e
         );
             auto const
         [ result, info ] = newton (
               mf
             , x0
-            , { .max_iter = 3 }
+            , { .maximum_iterations = 3 }
             , info::evaluations
         );
         CHECK(not info.converged);
@@ -1665,7 +1665,7 @@ TEST_CASE("Multidimensional Newton with jacobian")
     SUBCASE("newton with too few iterations")
     {
         CHECK_THROWS_AS(
-              newton (mf1, mj1, x0, { .max_iter = 3 })
+              newton (mf1, mj1, x0, { .maximum_iterations = 3 })
             , newton_no_convergence_e
         );
             auto const
@@ -1673,7 +1673,7 @@ TEST_CASE("Multidimensional Newton with jacobian")
               mf1
             , mj1
             , x0
-            , { .max_iter = 3 }
+            , { .maximum_iterations = 3 }
             , info::evaluations
         );
         CHECK(not info.converged);

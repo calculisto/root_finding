@@ -22,7 +22,7 @@ defaults
     options_t
     {
             int
-        max_iter = 100;
+        maximum_iterations = 100;
     };
 
         struct
@@ -200,7 +200,7 @@ detail
 //------------------------------------------------------------------------------
 // Newton method
     struct
-NewtonTag
+newton_tag_t
 {};
 
 // The convergence tests are called with the last three iterates, current,
@@ -246,7 +246,7 @@ newton_default_converged (
 newton_options_t
 {
         int
-    max_iter = 100;
+    maximum_iterations = 100;
         std::function <bool (
           Value const&
         , Value const&
@@ -284,7 +284,7 @@ info::data
             , class DerivativeResult
         >
         struct
-    convergence_newton_t
+    newton_convergence_t
         : base_t
     {
             bool
@@ -303,7 +303,7 @@ info::data
 
         template <class... Ts>
         struct
-    select <NewtonTag, tag::evaluations, Ts...>
+    select <newton_tag_t, tag::evaluations, Ts...>
     {
             using
         type = newton_evaluations_t;
@@ -316,7 +316,7 @@ info::data
         >
         struct
     select <
-          NewtonTag
+          newton_tag_t
         , tag::convergence
         , FunctionResult
         , DerivativeResult
@@ -324,7 +324,7 @@ info::data
     >
     {
             using
-        type = convergence_newton_t <
+        type = newton_convergence_t <
               Value
             , FunctionResult
             , DerivativeResult
@@ -366,7 +366,7 @@ newton (
     outcome = detail::outcome_t <
           InfoTag
         , info::data::select_t <
-              NewtonTag
+              newton_tag_t
             , InfoTag
             , FunctionResult
             , DerivativeResult
@@ -379,7 +379,7 @@ newton (
     previous = before_previous;
         auto
     current = initial_guess;
-    for (int i = 0; i < options.max_iter; ++i)
+    for (int i = 0; i < options.maximum_iterations; ++i)
     {
             auto
         f = FunctionResult {};
@@ -449,10 +449,10 @@ newton (
         auto
     outcome = detail::outcome_t <
           InfoTag
-        , info::data::select_t <NewtonTag, InfoTag, Value, Value, Value>
+        , info::data::select_t <newton_tag_t, InfoTag, Value, Value, Value>
     > {};
         using
-    dual_type = automatic_differentiation::dual_t <1, Value>;
+    dual_t = automatic_differentiation::dual_t <1, Value>;
 
         auto
     before_previous = std::numeric_limits <Value>::infinity ();
@@ -463,10 +463,10 @@ newton (
           initial_guess
         , 0
     );
-    for (int i = 0; i < options.max_iter; ++i)
+    for (int i = 0; i < options.maximum_iterations; ++i)
     {
             auto
-        f_df = dual_type {};
+        f_df = dual_t {};
         outcome.count ();
         if (not outcome.attempt (
               [&] { f_df = function (current); }
@@ -507,7 +507,7 @@ newton (
 // quadratic interpolation: it always converges, in at most about the square
 // of the number of steps of a bisection.
     struct
-BrentTag
+brent_tag_t
 {};
 
 // Brent's own convergence test: the root is known to within the given
@@ -545,7 +545,7 @@ brent_options_t
     // of f for a root at zero with a zero tolerance (1088 for x^3 from
     // [-1, 2]). The limit guards against a convergence test never met.
         int
-    max_iter = 2000;
+    maximum_iterations = 2000;
     // An absolute tolerance on the root, used by the default convergence test
     // and by Brent's steps: near the root, no step is shorter than
     // 2 epsilon |b| + tolerance / 2.
@@ -602,7 +602,7 @@ info::data
 
         template <class... Ts>
         struct
-    select <BrentTag, tag::evaluations, Ts...>
+    select <brent_tag_t, tag::evaluations, Ts...>
     {
             using
         type = brent_evaluations_t;
@@ -610,7 +610,7 @@ info::data
 
         template <class Value, class FunctionResult>
         struct
-    select <BrentTag, tag::convergence, Value, FunctionResult>
+    select <brent_tag_t, tag::convergence, Value, FunctionResult>
     {
             using
         type = brent_convergence_t <Value, FunctionResult>;
@@ -640,7 +640,7 @@ brent (
         auto
     outcome = detail::outcome_t <
           InfoTag
-        , info::data::select_t <BrentTag, InfoTag, Value, FunctionResult>
+        , info::data::select_t <brent_tag_t, InfoTag, Value, FunctionResult>
     > {};
 
         using std::fabs;
@@ -713,7 +713,7 @@ brent (
         {
             return outcome.result (b);
         }
-        if (iteration == options.max_iter)
+        if (iteration == options.maximum_iterations)
         {
             break;
         }
@@ -805,7 +805,7 @@ brent (
 // are in a std::array <Value, Size>, the Jacobian matrix in a
 // std::array <std::array <Value, Size>, Size> (row i, column k: j[i][k]).
     struct
-MultidimensionalNewtonTag
+multidimensional_newton_tag_t
 {};
 
     template <class Value, std::size_t Size>
@@ -899,7 +899,7 @@ info::data
 {
         template <class... Ts>
         struct
-    select <MultidimensionalNewtonTag, tag::evaluations, Ts...>
+    select <multidimensional_newton_tag_t, tag::evaluations, Ts...>
     {
             using
         type = newton_evaluations_t;
@@ -912,7 +912,7 @@ info::data
         >
         struct
     select <
-          MultidimensionalNewtonTag
+          multidimensional_newton_tag_t
         , tag::convergence
         , FunctionResult
         , DerivativeResult
@@ -920,7 +920,7 @@ info::data
     >
     {
             using
-        type = convergence_newton_t <
+        type = newton_convergence_t <
               Range
             , FunctionResult
             , DerivativeResult
@@ -971,7 +971,7 @@ default_multidimensional_newton_convergence_test (
 multidimensional_newton_options_t
 {
         int
-    max_iter = 100;
+    maximum_iterations = 100;
         std::function <bool (
           std::array <Value, Size> const&
         , std::array <Value, Size> const&
@@ -1010,31 +1010,31 @@ newton (
       info_t <InfoTag> info = info::none
 ){
         using
-    dual_type = automatic_differentiation::dual_t <Size, Value>;
+    dual_t = automatic_differentiation::dual_t <Size, Value>;
         using
-    vector_type = std::array <Value, Size>;
+    vector_t = std::array <Value, Size>;
         using
-    matrix_type = jacobian_t <Value, Size>;
+    matrix_t = jacobian_t <Value, Size>;
 
         auto
     outcome = detail::outcome_t <
           InfoTag
         , info::data::select_t <
-              MultidimensionalNewtonTag
+              multidimensional_newton_tag_t
             , InfoTag
-            , vector_type
-            , matrix_type
-            , vector_type
+            , vector_t
+            , matrix_t
+            , vector_t
           >
     > {};
 
         auto
-    before_previous = vector_type {};
+    before_previous = vector_t {};
     before_previous.fill (std::numeric_limits <Value>::infinity ());
         auto
     previous = before_previous;
         auto
-    current = std::array <dual_type, Size> {};
+    current = std::array <dual_t, Size> {};
 
     for (std::size_t i = 0; i < Size; ++i)
     {
@@ -1044,12 +1044,12 @@ newton (
         > (initial_guess[i], i);
     }
         auto
-    jacobian = matrix_type {};
+    jacobian = matrix_t {};
         auto
-    delta = vector_type {};
+    delta = vector_t {};
         auto
-    f_df = std::array <dual_type, Size> {};
-    for (int iter = 0; iter < options.max_iter; ++iter)
+    f_df = std::array <dual_t, Size> {};
+    for (int iter = 0; iter < options.maximum_iterations; ++iter)
     {
         outcome.count ();
         if (not outcome.attempt (
@@ -1130,33 +1130,33 @@ newton (
       info_t <InfoTag> info = info::none
 ){
         using
-    vector_type = std::array <Value, Size>;
+    vector_t = std::array <Value, Size>;
         using
-    matrix_type = jacobian_t <Value, Size>;
+    matrix_t = jacobian_t <Value, Size>;
 
         auto
     outcome = detail::outcome_t <
           InfoTag
         , info::data::select_t <
-              NewtonTag
+              multidimensional_newton_tag_t
             , InfoTag
-            , vector_type
-            , matrix_type
-            , vector_type
+            , vector_t
+            , matrix_t
+            , vector_t
           >
     > {};
 
         auto
-    before_previous = vector_type {};
+    before_previous = vector_t {};
     before_previous.fill (std::numeric_limits <Value>::infinity ());
         auto
     previous = before_previous;
         auto
     current = initial_guess;
-    for (int i = 0; i < options.max_iter; ++i)
+    for (int i = 0; i < options.maximum_iterations; ++i)
     {
             auto
-        f = vector_type {};
+        f = vector_t {};
         outcome.count ();
         if (not outcome.attempt (
               [&] { f = function (current); }
@@ -1165,7 +1165,7 @@ newton (
             return outcome.result (current);
         }
             auto
-        j = matrix_type {};
+        j = matrix_t {};
         if (not outcome.attempt (
               [&] { j = jacobian (current); }
             , [] (auto& data) { data.derivative_threw = true; }
@@ -1176,7 +1176,7 @@ newton (
         before_previous = previous;
         previous = current;
             auto
-        delta = vector_type {};
+        delta = vector_t {};
         for (std::size_t k = 0; k < Size; ++k)
         {
             delta[k] = -f[k];
