@@ -9,27 +9,14 @@
 #include <limits>
 #include <concepts>
 #include <cstddef>
+#include <stdexcept>
+#include <string>
 // For automatic differentiation
 #include <calculisto/automatic_differentiation/automatic_differentiation.hpp>
 
     namespace
 calculisto::root_finding
 {
-    namespace
-defaults
-{
-        struct
-    options_t
-    {
-            int
-        maximum_iterations = 100;
-    };
-
-        struct
-    no_convergence_e
-    {};
-} // namespace defaults
-
     struct
 info_tag_t
 {
@@ -178,15 +165,16 @@ detail
             return true;
         }
 
-        // A failure: with info, noted by note; without, exception is thrown.
+        // A failure: with info, noted by note; without, the exception made
+        // by make_exception is thrown.
             void
         fail (
               [[maybe_unused]] auto const& note
-            , [[maybe_unused]] auto const& exception
+            , [[maybe_unused]] auto const& make_exception
         ){
             if constexpr (InfoTag == info::tag::none)
             {
-                throw exception;
+                throw make_exception ();
             }
             else
             {
@@ -296,13 +284,39 @@ newton_options_t
     converged = make_newton_converged (scale);
 };
 
-// What it might throw
-    using
-newton_no_convergence_e = defaults::no_convergence_e;
+// What it might throw. Value is the type of the unknowns: a floating-point
+// type, or a std::array of them for the multidimensional methods.
 
+// No convergence within the maximum number of iterations.
+    template <class Value>
+    struct
+newton_no_convergence_e
+    : std::runtime_error
+{
+    newton_no_convergence_e (int iterations, Value const& iterate)
+        : std::runtime_error {
+              "newton: no convergence in " + std::to_string (iterations)
+            + " iterations"
+          }
+        , last_iterate { iterate }
+    {}
+        Value
+    last_iterate;
+};
+
+// The derivative is zero, or the Jacobian matrix singular, at point.
+    template <class Value>
     struct
 newton_zero_derivative_e
-{};
+    : std::runtime_error
+{
+    newton_zero_derivative_e (char const* message, Value const& at)
+        : std::runtime_error { message }
+        , point { at }
+    {}
+        Value
+    point;
+};
 
 // What info it might return
     namespace
@@ -444,7 +458,13 @@ newton (
         {
             outcome.fail (
                   [] (auto& data) { data.zero_derivative = true; }
-                , newton_zero_derivative_e {}
+                , [&]
+                  {
+                      return newton_zero_derivative_e {
+                            "newton: the derivative is zero"
+                          , current
+                      };
+                  }
             );
             return outcome.result (current);
         }
@@ -456,7 +476,16 @@ newton (
             return outcome.result (current);
         }
     }
-    outcome.fail ([] (auto&) {}, newton_no_convergence_e {});
+    outcome.fail (
+          [] (auto&) {}
+        , [&]
+          {
+              return newton_no_convergence_e {
+                    options.maximum_iterations
+                  , current
+              };
+          }
+    );
     return outcome.result (current);
 }
 
@@ -524,7 +553,13 @@ newton (
         {
             outcome.fail (
                   [] (auto& data) { data.zero_derivative = true; }
-                , newton_zero_derivative_e {}
+                , [&]
+                  {
+                      return newton_zero_derivative_e {
+                            "newton: the derivative is zero"
+                          , current.value
+                      };
+                  }
             );
             return outcome.result (current.value);
         }
@@ -536,7 +571,16 @@ newton (
             return outcome.result (current.value);
         }
     }
-    outcome.fail ([] (auto&) {}, newton_no_convergence_e {});
+    outcome.fail (
+          [] (auto&) {}
+        , [&]
+          {
+              return newton_no_convergence_e {
+                    options.maximum_iterations
+                  , current.value
+              };
+          }
+    );
     return outcome.result (current.value);
 }
 
@@ -605,14 +649,59 @@ brent_options_t
     converged = make_brent_converged (tolerance);
 };
 
-    using
-brent_no_convergence_e = defaults::no_convergence_e;
+// No convergence within the maximum number of iterations: the root lies
+// between best, the best estimate, and other, the other end of the bracket.
+    template <class Value>
+    struct
+brent_no_convergence_e
+    : std::runtime_error
+{
+    brent_no_convergence_e (
+          int          iterations
+        , Value const& best_estimate
+        , Value const& other_end
+    )
+        : std::runtime_error {
+              "brent: no convergence in " + std::to_string (iterations)
+            + " iterations"
+          }
+        , best { best_estimate }
+        , other { other_end }
+    {}
+        Value
+    best;
+        Value
+    other;
+};
 
 // f (a) and f (b) have the same sign, and neither is zero: no root is known
 // to lie between a and b.
+    template <class Value, class FunctionResult>
     struct
 brent_no_sign_change_e
-{};
+    : std::invalid_argument
+{
+    brent_no_sign_change_e (
+          Value          const& first_end
+        , Value          const& second_end
+        , FunctionResult const& f_first_end
+        , FunctionResult const& f_second_end
+    )
+        : std::invalid_argument { "brent: f (a) and f (b) have the same sign" }
+        , a { first_end }
+        , b { second_end }
+        , f_a { f_first_end }
+        , f_b { f_second_end }
+    {}
+        Value
+    a;
+        Value
+    b;
+        FunctionResult
+    f_a;
+        FunctionResult
+    f_b;
+};
 
     namespace
 info::data
@@ -724,7 +813,7 @@ brent (
     {
         outcome.fail (
               [] (auto& data) { data.no_sign_change = true; }
-            , brent_no_sign_change_e {}
+            , [&] { return brent_no_sign_change_e { a, b, fa, fb }; }
         );
         return outcome.result (b);
     }
@@ -840,7 +929,17 @@ brent (
             e = d;
         }
     }
-    outcome.fail ([] (auto&) {}, brent_no_convergence_e {});
+    outcome.fail (
+          [] (auto&) {}
+        , [&]
+          {
+              return brent_no_convergence_e {
+                    options.maximum_iterations
+                  , b
+                  , c
+              };
+          }
+    );
     return outcome.result (b);
 }
 
@@ -1129,7 +1228,13 @@ newton (
         {
             outcome.fail (
                   [] (auto& data) { data.zero_derivative = true; }
-                , newton_zero_derivative_e {}
+                , [&]
+                  {
+                      return newton_zero_derivative_e {
+                            "newton: the Jacobian matrix is singular"
+                          , detail::values (current)
+                      };
+                  }
             );
             return outcome.result (detail::values (current));
         }
@@ -1150,7 +1255,16 @@ newton (
             return outcome.result (current_value);
         }
     }
-    outcome.fail ([] (auto&) {}, newton_no_convergence_e {});
+    outcome.fail (
+          [] (auto&) {}
+        , [&]
+          {
+              return newton_no_convergence_e {
+                    options.maximum_iterations
+                  , detail::values (current)
+              };
+          }
+    );
     return outcome.result (detail::values (current));
 }
 //------------------------------------------------------------------------------
@@ -1239,7 +1353,13 @@ newton (
         {
             outcome.fail (
                   [] (auto& data) { data.zero_derivative = true; }
-                , newton_zero_derivative_e {}
+                , [&]
+                  {
+                      return newton_zero_derivative_e {
+                            "newton: the Jacobian matrix is singular"
+                          , current
+                      };
+                  }
             );
             return outcome.result (current);
         }
@@ -1252,7 +1372,16 @@ newton (
             return outcome.result (current);
         }
     }
-    outcome.fail ([] (auto&) {}, newton_no_convergence_e {});
+    outcome.fail (
+          [] (auto&) {}
+        , [&]
+          {
+              return newton_no_convergence_e {
+                    options.maximum_iterations
+                  , current
+              };
+          }
+    );
     return outcome.result (current);
 }
 } // namespace calculisto::root_finding

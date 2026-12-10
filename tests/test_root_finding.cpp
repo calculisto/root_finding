@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <ranges>
 #include <format>
 #include <string>
@@ -494,17 +495,23 @@ TEST_CASE("Newton's scale near a root at 0")
         CAPTURE(x0);
             auto const
         x0_2 = vector { x0, -x0 };
-        CHECK_THROWS_AS(newton (noisy, one, x0), newton_no_convergence_e);
-        CHECK_THROWS_AS(newton (noisy, x0), newton_no_convergence_e);
-        CHECK_THROWS_AS(newton (noisy_2, x0_2), newton_no_convergence_e);
+        CHECK_THROWS_AS(
+              newton (noisy, one, x0)
+            , newton_no_convergence_e <double>
+        );
+        CHECK_THROWS_AS(newton (noisy, x0), newton_no_convergence_e <double>);
+        CHECK_THROWS_AS(
+              newton (noisy_2, x0_2)
+            , newton_no_convergence_e <vector>
+        );
         CHECK_THROWS_AS(
               newton (noisy_2_values, identity, x0_2)
-            , newton_no_convergence_e
+            , newton_no_convergence_e <vector>
         );
         // sqrt (epsilon) 1e-6 is 1.5e-14, below the noise.
         CHECK_THROWS_AS(
               newton (noisy, one, x0, { .scale = 1e-6 })
-            , newton_no_convergence_e
+            , newton_no_convergence_e <double>
         );
         CHECK(fabs (newton (noisy, one, x0, { .scale = 1e-3 })) <= 3e-12);
         CHECK(fabs (newton (noisy, x0, { .scale = 1e-3 })) <= 3e-12);
@@ -583,7 +590,7 @@ TEST_CASE("Newton")
     {
         CHECK_THROWS_AS(
               newton (f1, [] (auto) { return 0.0; }, 1.0)
-            , newton_zero_derivative_e
+            , newton_zero_derivative_e <double>
         );
     }
     SUBCASE("newton, user function throws")
@@ -601,7 +608,7 @@ TEST_CASE("Newton")
     {
         CHECK_THROWS_AS(
               newton (f1, df1, 1.0, { .maximum_iterations = 1 })
-            , newton_no_convergence_e
+            , newton_no_convergence_e <double>
         );
     }
     SUBCASE("newton, with info (evaluation count)")
@@ -831,7 +838,7 @@ TEST_CASE("Newton with automatic differentiation")
     {
         CHECK_THROWS_AS(
               newton (f1, [] (auto) { return 0.0; }, 1.0)
-            , newton_zero_derivative_e
+            , newton_zero_derivative_e <double>
         );
     }
     SUBCASE("newton, user function throws")
@@ -845,7 +852,7 @@ TEST_CASE("Newton with automatic differentiation")
     {
         CHECK_THROWS_AS(
               newton (f1, 1.0, { .maximum_iterations = 1 })
-            , newton_no_convergence_e
+            , newton_no_convergence_e <double>
         );
     }
     SUBCASE("newton, with info (evaluation count)")
@@ -1221,14 +1228,14 @@ TEST_CASE("Brent")
                     }
                   }
               )
-            , brent_no_convergence_e
+            , brent_no_convergence_e <double>
         );
     }
     SUBCASE("brent with too few iterations")
     {
         CHECK_THROWS_AS(
               brent (cases[0].f, 0., 10., { .maximum_iterations = 1 })
-            , brent_no_convergence_e
+            , brent_no_convergence_e <double>
         );
             auto const
         [ x, info ] = brent (
@@ -1245,7 +1252,7 @@ TEST_CASE("Brent")
     {
         CHECK_THROWS_AS(
               brent (f1, 0.0, 0.1)
-            , brent_no_sign_change_e
+            , brent_no_sign_change_e <double, double>
         );
             auto const
         [ x, info ] = brent (f1, 0.0, 0.1, {}, info::evaluations);
@@ -1457,7 +1464,7 @@ TEST_CASE("Multidimensional Newton with automatic differentiation")
         };
         CHECK_THROWS_AS(
               newton (f, std::array { 0., 0. })
-            , newton_zero_derivative_e
+            , newton_zero_derivative_e <std::array <double, 2>>
         );
             auto const
         origin = std::array { 0., 0. };
@@ -1491,7 +1498,7 @@ TEST_CASE("Multidimensional Newton with automatic differentiation")
         x0 = std::array { 100., 100. };
         CHECK_THROWS_AS(
               newton (mf, x0, { .maximum_iterations = 3 })
-            , newton_no_convergence_e
+            , newton_no_convergence_e <std::array <double, 2>>
         );
             auto const
         [ result, info ] = newton (
@@ -1780,7 +1787,7 @@ TEST_CASE("Multidimensional Newton with jacobian")
         };
         CHECK_THROWS_AS(
               newton (f, j, std::array { 0., 0. })
-            , newton_zero_derivative_e
+            , newton_zero_derivative_e <std::array <double, 2>>
         );
             auto const
         origin = std::array { 0., 0. };
@@ -1829,7 +1836,7 @@ TEST_CASE("Multidimensional Newton with jacobian")
     {
         CHECK_THROWS_AS(
               newton (mf1, mj1, x0, { .maximum_iterations = 3 })
-            , newton_no_convergence_e
+            , newton_no_convergence_e <std::array <double, 2>>
         );
             auto const
         [ result, info ] = newton (
@@ -1866,4 +1873,235 @@ TEST_CASE("Multidimensional Newton with jacobian")
         }
     }
 
+}
+// -----------------------------------------------------------------------------
+// The exception thrown by call, if of type Exception.
+    template <class Exception>
+    std::optional <Exception>
+caught (auto const& call)
+{
+    try
+    {
+        call ();
+    }
+    catch (Exception const& e)
+    {
+        return e;
+    }
+    return std::nullopt;
+}
+
+TEST_CASE("Exceptions")
+{
+        using
+    vector = std::array <double, 2>;
+        auto const
+    zero = [] (auto) { return 0.; };
+    // No real root: Newton's method wanders.
+        auto const
+    no_root = [] (auto const& x) { return x * x + 1.; };
+        auto const
+    d_no_root = [] (double x) { return 2 * x; };
+        auto const
+    no_root_2 = [] (auto const& x)
+    {
+        return std::array { x[0] * x[0] + 1., x[1] * x[1] + 1. };
+    };
+        auto const
+    no_root_2_values = [&] (vector const& x) { return no_root_2 (x); };
+        auto const
+    d_no_root_2 = [] (vector const& x)
+    {
+        return jacobian_t <double, 2> {{ { 2 * x[0], 0. }, { 0., 2 * x[1] } }};
+    };
+        auto const
+    singular = [] (vector const&)
+    {
+        return jacobian_t <double, 2> {{ { 1., 2. }, { 2., 4. } }};
+    };
+        auto const
+    linear_2 = [] (auto const& x)
+    {
+        return std::array { x[0] + 2 * x[1], 2 * x[0] + 4 * x[1] };
+    };
+        auto const
+    linear_2_values = [&] (vector const& x) { return linear_2 (x); };
+    SUBCASE("newton: no convergence")
+    {
+            auto const
+        options = newton_options_t <double, double, double> {
+            .maximum_iterations = 3
+        };
+            auto const
+        message = "newton: no convergence in 3 iterations";
+        CHECK_THROWS_WITH_AS(
+              newton (no_root, d_no_root, 0.5, options)
+            , message
+            , std::runtime_error
+        );
+        CHECK_THROWS_WITH_AS(
+              newton (no_root, 0.5, options)
+            , message
+            , std::runtime_error
+        );
+            auto const
+        e = caught <newton_no_convergence_e <double>> (
+            [&] { newton (no_root, d_no_root, 0.5, options); }
+        );
+        REQUIRE(e);
+        CHECK(e->last_iterate == newton (
+              no_root
+            , d_no_root
+            , 0.5
+            , options
+            , info::evaluations
+        ).first);
+            auto const
+        e_dual = caught <newton_no_convergence_e <double>> (
+            [&] { newton (no_root, 0.5, options); }
+        );
+        REQUIRE(e_dual);
+        CHECK(e_dual->last_iterate
+            == newton (no_root, 0.5, options, info::evaluations).first
+        );
+    }
+    SUBCASE("newton: zero derivative")
+    {
+        CHECK_THROWS_WITH_AS(
+              newton (no_root, zero, 0.5)
+            , "newton: the derivative is zero"
+            , std::runtime_error
+        );
+        CHECK_THROWS_WITH_AS(
+              newton (no_root, 0.)
+            , "newton: the derivative is zero"
+            , std::runtime_error
+        );
+            auto const
+        e = caught <newton_zero_derivative_e <double>> (
+            [&] { newton (no_root, zero, 0.5); }
+        );
+        REQUIRE(e);
+        CHECK(e->point == 0.5);
+            auto const
+        e_dual = caught <newton_zero_derivative_e <double>> (
+            [&] { newton (no_root, 0.); }
+        );
+        REQUIRE(e_dual);
+        CHECK(e_dual->point == 0.);
+    }
+    SUBCASE("multidimensional newton: no convergence")
+    {
+            auto const
+        options = multidimensional_newton_options_t <2, double> {
+            .maximum_iterations = 3
+        };
+            auto const
+        x0 = vector { 0.5, 0.25 };
+            auto const
+        message = "newton: no convergence in 3 iterations";
+        CHECK_THROWS_WITH_AS(
+              newton (no_root_2_values, d_no_root_2, x0, options)
+            , message
+            , std::runtime_error
+        );
+        CHECK_THROWS_WITH_AS(
+              newton (no_root_2, x0, options)
+            , message
+            , std::runtime_error
+        );
+            auto const
+        e = caught <newton_no_convergence_e <vector>> (
+            [&] { newton (no_root_2_values, d_no_root_2, x0, options); }
+        );
+        REQUIRE(e);
+        CHECK(e->last_iterate == newton (
+              no_root_2_values
+            , d_no_root_2
+            , x0
+            , options
+            , info::evaluations
+        ).first);
+            auto const
+        e_dual = caught <newton_no_convergence_e <vector>> (
+            [&] { newton (no_root_2, x0, options); }
+        );
+        REQUIRE(e_dual);
+        CHECK(e_dual->last_iterate
+            == newton (no_root_2, x0, options, info::evaluations).first
+        );
+    }
+    SUBCASE("multidimensional newton: singular Jacobian matrix")
+    {
+            auto const
+        x0 = vector { 0.5, 0.25 };
+            auto const
+        message = "newton: the Jacobian matrix is singular";
+        CHECK_THROWS_WITH_AS(
+              newton (linear_2_values, singular, x0)
+            , message
+            , std::runtime_error
+        );
+        CHECK_THROWS_WITH_AS(
+              newton (linear_2, x0)
+            , message
+            , std::runtime_error
+        );
+            auto const
+        e = caught <newton_zero_derivative_e <vector>> (
+            [&] { newton (linear_2_values, singular, x0); }
+        );
+        REQUIRE(e);
+        CHECK(e->point == x0);
+            auto const
+        e_dual = caught <newton_zero_derivative_e <vector>> (
+            [&] { newton (linear_2, x0); }
+        );
+        REQUIRE(e_dual);
+        CHECK(e_dual->point == x0);
+    }
+    SUBCASE("brent: no convergence")
+    {
+            auto const
+        options = brent_options_t <double, double> {
+            .maximum_iterations = 3
+        };
+            auto const
+        cube = [] (double x) { return x * x * x - 2; };
+        CHECK_THROWS_WITH_AS(
+              brent (cube, 0., 3., options)
+            , "brent: no convergence in 3 iterations"
+            , std::runtime_error
+        );
+            auto const
+        e = caught <brent_no_convergence_e <double>> (
+            [&] { brent (cube, 0., 3., options); }
+        );
+        REQUIRE(e);
+            auto const
+        last = brent (cube, 0., 3., options, info::convergence)
+            .second.convergence.back ();
+        CHECK(e->best == std::get <0> (last));
+        CHECK(e->other == std::get <1> (last));
+        CHECK(e->best != e->other);
+    }
+    SUBCASE("brent: no sign change")
+    {
+            auto const
+        square = [] (double x) { return x * x + 1; };
+        CHECK_THROWS_WITH_AS(
+              brent (square, -1., 2.)
+            , "brent: f (a) and f (b) have the same sign"
+            , std::invalid_argument
+        );
+            auto const
+        e = caught <brent_no_sign_change_e <double, double>> (
+            [&] { brent (square, -1., 2.); }
+        );
+        REQUIRE(e);
+        CHECK(e->a == -1.);
+        CHECK(e->b == 2.);
+        CHECK(e->f_a == 2.);
+        CHECK(e->f_b == 5.);
+    }
 }
