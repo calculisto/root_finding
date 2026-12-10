@@ -1331,6 +1331,664 @@ TEST_CASE("Brent")
     }
 }
 // -----------------------------------------------------------------------------
+// The exception thrown by call, if of type Exception.
+    template <class Exception>
+    std::optional <Exception>
+caught (auto const& call)
+{
+    try
+    {
+        call ();
+    }
+    catch (Exception const& e)
+    {
+        return e;
+    }
+    return std::nullopt;
+}
+// -----------------------------------------------------------------------------
+    namespace
+{
+    struct
+bracketed_newton_case_t
+{
+        char const*
+    name;
+        double
+    (*f) (double);
+        double
+    (*df) (double);
+        double
+    guess;
+        double
+    a;
+        double
+    b;
+        double
+    root;
+    // The number of iterations measured with the default options (gcc and
+    // clang, x86-64): a bound, as for Brent's method.
+        int
+    max_iterations;
+};
+
+    auto const
+not_a_number = std::numeric_limits <double>::quiet_NaN ();
+
+// 1 / x - 1.25, with a root at 0.8, undefined (NaN) below 0.5, as a property
+// of a phase beyond the limit of its stability.
+    double
+defined_above_half (double x)
+{
+    return x < 0.5 ? not_a_number : 1 / x - 1.25;
+}
+    double
+d_defined_above_half (double x)
+{
+    return -1 / (x * x);
+}
+} // namespace
+
+// The bracketed Newton doesn't apply to integers (or to duals: it compares
+// values).
+    template <class Value>
+    concept
+bracketed_newton_accepts = requires (Value a)
+{
+    bracketed_newton (
+          [] (auto x) { return x - 1; }
+        , [] (auto x) { return x / x; }
+        , a
+        , a
+        , a
+    );
+};
+static_assert (bracketed_newton_accepts <double>);
+static_assert (bracketed_newton_accepts <float>);
+static_assert (not bracketed_newton_accepts <int>);
+static_assert (not bracketed_newton_accepts <
+    calculisto::automatic_differentiation::dual_t <1>
+>);
+
+TEST_CASE("Bracketed Newton")
+{
+        bracketed_newton_case_t const
+    cases[] = {
+          { "cos x - x^3"
+          , [] (double x) { return cos (x) - x * x * x; }
+          , [] (double x) { return -sin (x) - 3 * x * x; }
+          , 1., 0., 10., target1, 6 }
+        , { "cos x - x"
+          , [] (double x) { return cos (x) - x; }
+          , [] (double x) { return -sin (x) - 1; }
+          , 1., 0., 10., target2, 5 }
+        , { "x^3 - 2x - 5"
+          , [] (double x) { return x * x * x - 2 * x - 5; }
+          , [] (double x) { return 3 * x * x - 2; }
+          , 2., 2., 3., 2.0945514815423265, 6 }
+        , { "exp x - 2"
+          , [] (double x) { return exp (x) - 2; }
+          , [] (double x) { return exp (x); }
+          , 2., 0., 2., 0.69314718055994531, 6 }
+        , { "(x - 1)^3"
+          , [] (double x) { return (x - 1) * (x - 1) * (x - 1); }
+          , [] (double x) { return 3 * (x - 1) * (x - 1); }
+          , 0.1, 0., 3., 1., 88 }
+        , { "x^9"
+          , [] (double x) { return pow (x, 9.); }
+          , [] (double x) { return 9 * pow (x, 8.); }
+          , 1., -1., 4., 0., 256 }
+        , { "atan x"
+          , [] (double x) { return atan (x); }
+          , [] (double x) { return 1 / (1 + x * x); }
+          , 5., -1., 1e3, 0., 7 }
+        , { "x^3"
+          , [] (double x) { return x * x * x; }
+          , [] (double x) { return 3 * x * x; }
+          , 1., -1., 2., 0., 1224 }
+    };
+    SUBCASE("bracketed newton finds the roots")
+    {
+        for (auto const& c: cases)
+        {
+                std::string const
+            name = c.name;
+            CAPTURE(name);
+                auto
+            count = 0;
+                auto const
+            [ x, info ] = bracketed_newton (
+                  counting_t { c.f, &count }
+                , c.df
+                , c.guess
+                , c.a
+                , c.b
+                , {}
+                , info::evaluations
+            );
+            CHECK(info.converged);
+            // Within 4 epsilon relative of the root, or a root of f in
+            // floating point (x^9 and x^3 underflow near 0).
+            CHECK((
+                   c.f (x) == 0
+                or fabs (x - c.root)
+                   <= 4 * std::numeric_limits <double>::epsilon ()
+                      * fabs (c.root)
+            ));
+            CHECK(info.evaluation_count == count);
+            CHECK(count - 2 <= c.max_iterations);
+        }
+    }
+    SUBCASE("bracketed newton evaluates f in the bracket only")
+    {
+        for (auto const& c: cases)
+        {
+                std::string const
+            name = c.name;
+            CAPTURE(name);
+                auto const
+            [ x, info ] = bracketed_newton (
+                  c.f
+                , c.df
+                , c.guess
+                , c.a
+                , c.b
+                , {}
+                , info::convergence
+            );
+            CHECK(info.converged);
+            for (auto const& [ point, f, df ]: info.convergence)
+            {
+                CAPTURE(point);
+                CHECK(c.a <= point);
+                CHECK(point <= c.b);
+                CHECK(f == c.f (point));
+                // Not called where f is zero.
+                CHECK((
+                       (f == 0 and std::isnan (df))
+                    or df == c.df (point)
+                ));
+            }
+        }
+        // From 5, Newton's own steps leave for ever larger values, until the
+        // derivative underflows.
+        CHECK_THROWS_AS(
+              newton (cases[6].f, cases[6].df, 5.)
+            , newton_zero_derivative_e <double>
+        );
+    }
+    SUBCASE("bracketed newton returns a point of the bracket")
+    {
+        // Even with a test met at once, by a Newton step out of the bracket.
+            auto const
+        x = bracketed_newton (
+              cases[6].f
+            , cases[6].df
+            , 5.
+            , -1.
+            , 1e3
+            , { .converged = [] (double, double, double, double)
+                {
+                    return true;
+                }
+              }
+        );
+        CHECK(-1. <= x);
+        CHECK(x <= 1e3);
+    }
+    SUBCASE("bracketed newton with a wrong derivative")
+    {
+        // A third of the derivative: Newton's steps overshoot, and bisections
+        // follow.
+            auto const
+        [ x, info ] = bracketed_newton (
+              [] (double y) { return y * y * y - 0.5; }
+            , [] (double y) { return y * y; }
+            , 0.3
+            , 0.
+            , 2.
+            , {}
+            , info::evaluations
+        );
+        CHECK(info.converged);
+        CHECK(within_ulps (x, std::cbrt (0.5), 4));
+    }
+    SUBCASE("bracketed newton bisects where the derivative is zero")
+    {
+        // Everywhere: bisections only, until f (x) == 0.
+            auto const
+        [ x, info ] = bracketed_newton (
+              [] (double y) { return y - 1. / 3; }
+            , [] (double) { return 0.; }
+            , 0.5
+            , 0.
+            , 1.
+            , {}
+            , info::evaluations
+        );
+        CHECK(info.converged);
+        CHECK(x == 1. / 3);
+        // At the initial guess only.
+        CHECK(
+               bracketed_newton (
+                  [] (double y) { return y * y * y - 1; }
+                , [] (double y) { return 3 * y * y; }
+                , 0.
+                , -1.
+                , 2.
+               )
+            == 1.
+        );
+    }
+    SUBCASE("bracketed newton stops at consecutive values")
+    {
+        // f jumps from -1 to 2 after 1 / 3 (rounded): it has no zero. The
+        // derivative, zero, forces bisections.
+            auto const
+        third = 1. / 3;
+            auto const
+        f = [=] (double y) { return y <= third ? -1. : 2.; };
+            auto const
+        [ x, info ] = bracketed_newton (
+              f
+            , [] (double) { return 0.; }
+            , 0.5
+            , 0.
+            , 1.
+            , {}
+            , info::convergence
+        );
+        CHECK(info.converged);
+        // The end where |f| is smaller.
+        CHECK(x == third);
+        CHECK(info.convergence.size () < 60);
+    }
+    SUBCASE("bracketed newton near a root at 0")
+    {
+        CHECK(
+               bracketed_newton (
+                  [] (double y) { return sin (y); }
+                , [] (double y) { return cos (y); }
+                , 0.5
+                , -1.
+                , 1.3
+               )
+            == 0.
+        );
+        // In the noise of f: without a scale, Newton's test is never met
+        // there, but the bracket shrinks to consecutive values within the
+        // noise; with a scale, Newton's test stops it sooner.
+            auto const
+        noisy = [] (double y) { return y + noise (y); };
+            auto const
+        one = [] (double) { return 1.; };
+        for (auto const x0: { 1., -0.7, 1e-3 })
+        {
+            CAPTURE(x0);
+                auto const
+            [ x, info ] = bracketed_newton (
+                  noisy
+                , one
+                , x0
+                , -1.
+                , 4e5
+                , {}
+                , info::evaluations
+            );
+            CHECK(info.converged);
+            CHECK(fabs (x) <= 3e-12);
+                auto const
+            [ x_scaled, info_scaled ] = bracketed_newton (
+                  noisy
+                , one
+                , x0
+                , -1.
+                , 4e5
+                , { .scale = 1e-3 }
+                , info::evaluations
+            );
+            CHECK(info_scaled.converged);
+            CHECK(fabs (x_scaled) <= 3e-12);
+            CHECK(info_scaled.evaluation_count < info.evaluation_count);
+        }
+    }
+    SUBCASE("bracketed newton returns a root at an end")
+    {
+        for (auto const end: { -1., 1. })
+        {
+                auto const
+            [ x, info ] = bracketed_newton (
+                  [=] (double y) { return y - end; }
+                , [] (double) { return 1.; }
+                , 0.5
+                , -1.
+                , 1.
+                , {}
+                , info::evaluations
+            );
+            CHECK(x == end);
+            CHECK(info.converged);
+            CHECK(info.evaluation_count == 2);
+        }
+    }
+    SUBCASE("bracketed newton starts at the midpoint")
+    {
+        for (auto const x0: { -2., -1., 3., not_a_number })
+        {
+            CAPTURE(x0);
+                auto const
+            [ x, info ] = bracketed_newton (
+                  cases[1].f
+                , cases[1].df
+                , x0
+                , -1.
+                , 3.
+                , {}
+                , info::convergence
+            );
+            CHECK(info.converged);
+            CHECK(std::get <0> (info.convergence.front ()) == 1.);
+        }
+    }
+    SUBCASE("bracketed newton where f is undefined at an end")
+    {
+        // From a guess where f is undefined.
+            auto const
+        [ x, info ] = bracketed_newton (
+              defined_above_half
+            , d_defined_above_half
+            , 0.25
+            , 0.
+            , 2.
+            , {}
+            , info::convergence
+        );
+        CHECK(info.converged);
+        CHECK(within_ulps (x, 0.8, 4));
+            auto
+        undefined_points = 0;
+        for (auto const& [ point, f, df ]: info.convergence)
+        {
+            if (std::isnan (f))
+            {
+                ++undefined_points;
+                CHECK(point < 0.5);
+                CHECK(std::isnan (df));
+            }
+        }
+        CHECK(undefined_points > 0);
+        // The mirror image: undefined at the upper end.
+            auto const
+        y = bracketed_newton (
+              [] (double z) { return defined_above_half (-z); }
+            , [] (double z) { return -d_defined_above_half (-z); }
+            , -1.5
+            , -2.
+            , 0.
+        );
+        CHECK(within_ulps (y, -0.8, 4));
+    }
+    SUBCASE("bracketed newton without a sign change")
+    {
+            auto const
+        square = [] (double y) { return y * y + 1; };
+            auto const
+        d_square = [] (double y) { return 2 * y; };
+        CHECK_THROWS_AS(
+              bracketed_newton (square, d_square, 0.5, -1., 2.)
+            , bracketed_newton_no_sign_change_e <double, double>
+        );
+            auto const
+        [ x, info ] = bracketed_newton (
+              square
+            , d_square
+            , 0.5
+            , -1.
+            , 2.
+            , {}
+            , info::evaluations
+        );
+        CHECK(not info.converged);
+        CHECK(info.no_sign_change);
+        CHECK(info.evaluation_count == 2);
+        // Undefined at both ends.
+            auto const
+        [ x_nan, info_nan ] = bracketed_newton (
+              [] (double) { return not_a_number; }
+            , [] (double) { return 1.; }
+            , 0.5
+            , -1.
+            , 2.
+            , {}
+            , info::evaluations
+        );
+        CHECK(not info_nan.converged);
+        CHECK(info_nan.no_sign_change);
+        CHECK(info_nan.evaluation_count == 2);
+    }
+    SUBCASE("bracketed newton without a sign change where f is defined")
+    {
+        // Positive where defined: the bracket shrinks onto 0.5.
+            auto const
+        [ x_positive, info_positive ] = bracketed_newton (
+              [] (double y) { return y < 0.5 ? not_a_number : 1 / y + 0.25; }
+            , d_defined_above_half
+            , 1.5
+            , 0.
+            , 2.
+            , {}
+            , info::evaluations
+        );
+        CHECK(not info_positive.converged);
+        CHECK(info_positive.no_sign_change);
+        // A double root, which Newton's method approaches from one side: it
+        // converges before f changes sign.
+            auto const
+        [ x, info ] = bracketed_newton (
+              [] (double y)
+              {
+                  return y < 0.5 ? not_a_number : (y - 1) * (y - 1);
+              }
+            , [] (double y) { return 2 * (y - 1); }
+            , 1.5
+            , 0.
+            , 2.
+            , {}
+            , info::evaluations
+        );
+        CHECK(not info.converged);
+        CHECK(info.no_sign_change);
+    }
+    SUBCASE("bracketed newton where f is NaN inside the bracket")
+    {
+            auto const
+        holed = [] (double y)
+        {
+            return fabs (y - 0.7) < 0.1 ? not_a_number : y - 1;
+        };
+            auto const
+        one = [] (double) { return 1.; };
+        CHECK_THROWS_AS(
+              bracketed_newton (holed, one, 0.7, 0., 2.)
+            , bracketed_newton_undefined_e <double>
+        );
+            auto const
+        [ x, info ] = bracketed_newton (
+              holed
+            , one
+            , 0.7
+            , 0.
+            , 2.
+            , {}
+            , info::evaluations
+        );
+        CHECK(not info.converged);
+        CHECK(info.undefined);
+        CHECK(info.evaluation_count == 3);
+    }
+    SUBCASE("bracketed newton calls the derivative after the function")
+    {
+        // As a function computing what its derivative needs.
+            auto
+        last = not_a_number;
+            auto
+        mismatches = 0;
+            auto const
+        f = [&] (double y)
+        {
+            last = y;
+            return defined_above_half (y);
+        };
+            auto const
+        df = [&] (double y)
+        {
+            if (y != last or std::isnan (defined_above_half (y)))
+            {
+                ++mismatches;
+            }
+            return d_defined_above_half (y);
+        };
+        CHECK(within_ulps (bracketed_newton (f, df, 1.5, 0., 2.), 0.8, 4));
+        CHECK(mismatches == 0);
+        // Not where f is zero: the root is returned at once.
+            auto const
+        [ x, info ] = bracketed_newton (
+              [] (double y) { return y - 0.25; }
+            , [] (double y) { return y == 0.25 ? not_a_number : 1.; }
+            , 0.5
+            , 0.
+            , 1.
+            , {}
+            , info::convergence
+        );
+        CHECK(x == 0.25);
+        CHECK(info.convergence.size () == 2);
+        CHECK(std::isnan (std::get <2> (info.convergence.back ())));
+    }
+    SUBCASE("bracketed newton with a function that throws")
+    {
+        CHECK_THROWS_AS(bracketed_newton (f3, df1, 0.5, 0., 1.), int);
+            auto const
+        [ x, info ] = bracketed_newton (
+              f3
+            , df1
+            , 0.5
+            , 0.
+            , 1.
+            , {}
+            , info::evaluations
+        );
+        CHECK(not info.converged);
+        CHECK(info.function_threw);
+        CHECK(info.evaluation_count == 1);
+    }
+    SUBCASE("bracketed newton with a derivative that throws")
+    {
+            auto const
+        f = [] (double y) { return y - 0.25; };
+        CHECK_THROWS_AS(bracketed_newton (f, df4, 0.5, 0., 1.), int);
+            auto const
+        [ x, info ] = bracketed_newton (
+              f
+            , df4
+            , 0.5
+            , 0.
+            , 1.
+            , {}
+            , info::evaluations
+        );
+        CHECK(not info.converged);
+        CHECK(info.derivative_threw);
+        CHECK(info.evaluation_count == 3);
+    }
+    SUBCASE("bracketed newton with too few iterations")
+    {
+        CHECK_THROWS_AS(
+              bracketed_newton (
+                  cases[0].f
+                , cases[0].df
+                , 1.
+                , 0.
+                , 10.
+                , { .maximum_iterations = 1 }
+              )
+            , bracketed_newton_no_convergence_e <double>
+        );
+            auto const
+        [ x, info ] = bracketed_newton (
+              cases[0].f
+            , cases[0].df
+            , 1.
+            , 0.
+            , 10.
+            , { .maximum_iterations = 3 }
+            , info::convergence
+        );
+        CHECK(not info.converged);
+        CHECK(info.convergence.size () == 3);
+    }
+    SUBCASE("bracketed newton with a custom convergence test")
+    {
+            auto const
+        x = bracketed_newton (
+              cases[0].f
+            , cases[0].df
+            , 1.
+            , 0.
+            , 10.
+            , { .converged = cvg1 }
+        );
+        CHECK(fabs (x - target1) < 1e-12);
+        // Never met: the bracket shrinks to consecutive values.
+            auto const
+        [ y, info ] = bracketed_newton (
+              cases[0].f
+            , cases[0].df
+            , 1.
+            , 0.
+            , 10.
+            , { .converged = [] (double, double, double, double)
+                {
+                    return false;
+                }
+              }
+            , info::evaluations
+        );
+        CHECK(info.converged);
+        CHECK(within_ulps (y, target1, 4));
+    }
+    SUBCASE("bracketed newton's options")
+    {
+        // The default test is Newton's, with the scale of the options.
+            bracketed_newton_options_t <double, double> const
+        options { .scale = 1. };
+            auto const
+        newton_converged = make_newton_converged (1.);
+        for (auto const step: { 0x1p-52, 0x1p-51 })
+        {
+            CHECK(
+                   options.converged (step, 0., 1., 1.)
+                == newton_converged (step, 0., 1., 1.)
+            );
+        }
+        CHECK(options.converged (0x1p-52, 0., 1., 1.));
+        CHECK(not options.converged (0x1p-51, 0., 1., 1.));
+    }
+    SUBCASE("bracketed newton in float")
+    {
+            auto const
+        x = bracketed_newton (
+              [] (float y) { return y * y - 2.f; }
+            , [] (float y) { return 2 * y; }
+            , 1.f
+            , 0.f
+            , 2.f
+        );
+        static_assert (std::same_as <decltype (x), float const>);
+        CHECK(within_ulps (x, std::sqrt (2.f), 1));
+    }
+}
+// -----------------------------------------------------------------------------
 // A custom convergence test of the multidimensional methods: a relative
 // change of at most 1e-6. Newton's method converging quadratically, it stops
 // one step before the default test.
@@ -1933,22 +2591,6 @@ TEST_CASE("Multidimensional Newton with jacobian")
     }
 
 }
-// -----------------------------------------------------------------------------
-// The exception thrown by call, if of type Exception.
-    template <class Exception>
-    std::optional <Exception>
-caught (auto const& call)
-{
-    try
-    {
-        call ();
-    }
-    catch (Exception const& e)
-    {
-        return e;
-    }
-    return std::nullopt;
-}
 
 TEST_CASE("Exceptions")
 {
@@ -2163,6 +2805,113 @@ TEST_CASE("Exceptions")
         CHECK(e->f_a == 2.);
         CHECK(e->f_b == 5.);
     }
+    SUBCASE("bracketed newton: no convergence")
+    {
+            auto const
+        options = bracketed_newton_options_t <double, double> {
+            .maximum_iterations = 3
+        };
+            auto const
+        cube = [] (double x) { return x * x * x - 2; };
+            auto const
+        d_cube = [] (double x) { return 3 * x * x; };
+        CHECK_THROWS_WITH_AS(
+              bracketed_newton (cube, d_cube, 0.1, 0., 3., options)
+            , "bracketed_newton: no convergence in 3 iterations"
+            , std::runtime_error
+        );
+            auto const
+        e = caught <bracketed_newton_no_convergence_e <double>> (
+            [&] { bracketed_newton (cube, d_cube, 0.1, 0., 3., options); }
+        );
+        REQUIRE(e);
+        // The ends of the bracket: the last points where f is negative and
+        // positive.
+            auto const
+        convergence = bracketed_newton (
+              cube
+            , d_cube
+            , 0.1
+            , 0.
+            , 3.
+            , options
+            , info::convergence
+        ).second.convergence;
+            auto
+        negative = 0.;
+            auto
+        positive = 3.;
+        for (auto const& [ x, f, df ]: convergence)
+        {
+            (f < 0 ? negative : positive) = x;
+        }
+        CHECK(e->a == negative);
+        CHECK(e->b == positive);
+        CHECK(e->a != 0.);
+        CHECK(e->b != 3.);
+    }
+    SUBCASE("bracketed newton: no sign change")
+    {
+            auto const
+        square = [] (double x) { return x * x + 1; };
+            auto const
+        d_square = [] (double x) { return 2 * x; };
+        CHECK_THROWS_WITH_AS(
+              bracketed_newton (square, d_square, 0.5, -1., 2.)
+            , "bracketed_newton: f doesn't change sign between a and b"
+            , std::invalid_argument
+        );
+            auto const
+        e = caught <bracketed_newton_no_sign_change_e <double, double>> (
+            [&] { bracketed_newton (square, d_square, 0.5, -1., 2.); }
+        );
+        REQUIRE(e);
+        CHECK(e->a == -1.);
+        CHECK(e->b == 2.);
+        CHECK(e->f_a == 2.);
+        CHECK(e->f_b == 5.);
+        // Positive where defined: the bracket shrinks onto 0.5.
+            auto const
+        positive = [] (double y)
+        {
+            return y < 0.5 ? not_a_number : 1 / y + 0.25;
+        };
+            auto const
+        e_undefined = caught <
+            bracketed_newton_no_sign_change_e <double, double>
+        > (
+            [&]
+            {
+                bracketed_newton (positive, d_defined_above_half, 1.5, 0., 2.);
+            }
+        );
+        REQUIRE(e_undefined);
+        CHECK(e_undefined->a == std::nextafter (0.5, 0.));
+        CHECK(e_undefined->b == 0.5);
+        CHECK(std::isnan (e_undefined->f_a));
+        CHECK(e_undefined->f_b == 2.25);
+    }
+    SUBCASE("bracketed newton: NaN inside the bracket")
+    {
+            auto const
+        holed = [] (double y)
+        {
+            return fabs (y - 0.7) < 0.1 ? not_a_number : y - 1;
+        };
+            auto const
+        one = [] (double) { return 1.; };
+        CHECK_THROWS_WITH_AS(
+              bracketed_newton (holed, one, 0.7, 0., 2.)
+            , "bracketed_newton: f is NaN inside the bracket"
+            , std::domain_error
+        );
+            auto const
+        e = caught <bracketed_newton_undefined_e <double>> (
+            [&] { bracketed_newton (holed, one, 0.75, 0., 2.); }
+        );
+        REQUIRE(e);
+        CHECK(e->point == 0.75);
+    }
 }
 // -----------------------------------------------------------------------------
 // Two functions of the optional arguments' interface: the square root, by
@@ -2305,6 +3054,14 @@ optional_arguments_test
     static_assert (not is_newton_options_v <double>);
     static_assert (is_brent_options_v <brent_t>);
     static_assert (not is_brent_options_v <newton_t>);
+    static_assert (is_bracketed_newton_options_v <
+        bracketed_newton_options_t <double, double>
+    >);
+    static_assert (not is_bracketed_newton_options_v <newton_t>);
+    static_assert (not is_bracketed_newton_options_v <brent_t>);
+    static_assert (not is_newton_options_v <
+        bracketed_newton_options_t <double, double>
+    >);
     static_assert (is_multidimensional_newton_options_v <multidimensional_t>);
     static_assert (not is_multidimensional_newton_options_v <newton_t>);
 

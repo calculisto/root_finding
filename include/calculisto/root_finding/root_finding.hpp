@@ -7,6 +7,7 @@
 #include <array>
 #include <functional>
 #include <limits>
+#include <numeric>
 #include <concepts>
 #include <cstddef>
 #include <stdexcept>
@@ -944,6 +945,455 @@ brent (
 }
 
 //------------------------------------------------------------------------------
+// Newton's method kept in a bracket: finds a root of f between a and b, where
+// f changes sign, from an initial guess between them. Each point evaluated
+// replaces the end of the bracket where f has its sign. A Newton step is
+// replaced by a bisection when it would leave the bracket, or when it isn't
+// shorter than half the step before last: it converges like Newton's method
+// near a simple root, and the bracket shrinks otherwise.
+//
+// f may be undefined (NaN) on an interval containing a or b (e.g. a property
+// of a phase beyond the limit of its stability): a point where f is NaN then
+// replaces that end. The root is returned only once f has been found with
+// both signs; if the bracket shrinks onto the limit of that interval without,
+// there is no sign change. A NaN inside a bracket whose ends are both defined
+// is an error.
+//
+// The derivative is called only where the function was just called, and
+// gave a number other than zero and NaN: it can use what the function
+// computed there.
+    struct
+bracketed_newton_tag_t
+{};
+
+// The convergence test is Newton's (see make_newton_converged). It is called
+// after a Newton step only, with before_previous infinite when the step
+// before was a bisection. Met before f has been found with both signs, it
+// gives a bisection. The method also stops when the ends of the bracket are
+// consecutive values: it returns then the end where |f| is smaller. Near a
+// root at 0, it thus stops in the noise of f even without a scale, but in
+// more iterations.
+    template <std::floating_point Value, std::floating_point FunctionResult>
+    struct
+bracketed_newton_options_t
+{
+    // A Newton step shrinks a multiple root's distance by a constant factor
+    // only (88 iterations for (x - 1)^3 from 0.1 in [0, 3]), and goes down to
+    // the underflow of f for a root at zero (1224 for x^3 from 1 in [-1, 2]).
+    // The limit guards against a convergence test never met.
+        int
+    maximum_iterations = 2000;
+    // The scale of the default convergence test, given when the options are
+    // initialized ({ .scale = 1e5 }): converged is made from it then.
+        Value
+    scale = 0;
+        std::function <bool (
+          Value const&
+        , Value const&
+        , Value const&
+        , FunctionResult const&
+    )>
+    converged = make_newton_converged (scale);
+};
+
+// What it might throw.
+
+// No convergence within the maximum number of iterations: the root lies
+// between a and b, the ends of the bracket.
+    template <class Value>
+    struct
+bracketed_newton_no_convergence_e
+    : std::runtime_error
+{
+    bracketed_newton_no_convergence_e (
+          int          iterations
+        , Value const& first_end
+        , Value const& second_end
+    )
+        : std::runtime_error {
+              "bracketed_newton: no convergence in "
+            + std::to_string (iterations) + " iterations"
+          }
+        , a { first_end }
+        , b { second_end }
+    {}
+        Value
+    a;
+        Value
+    b;
+};
+
+// f wasn't found with both signs between a and b: at the start, f (a) and
+// f (b) have the same sign or are both NaN; or else the bracket shrank onto
+// the limit of the interval where f is NaN, between a and b (one of f_a and
+// f_b is NaN).
+    template <class Value, class FunctionResult>
+    struct
+bracketed_newton_no_sign_change_e
+    : std::invalid_argument
+{
+    bracketed_newton_no_sign_change_e (
+          Value          const& first_end
+        , Value          const& second_end
+        , FunctionResult const& f_first_end
+        , FunctionResult const& f_second_end
+    )
+        : std::invalid_argument {
+              "bracketed_newton: f doesn't change sign between a and b"
+          }
+        , a { first_end }
+        , b { second_end }
+        , f_a { f_first_end }
+        , f_b { f_second_end }
+    {}
+        Value
+    a;
+        Value
+    b;
+        FunctionResult
+    f_a;
+        FunctionResult
+    f_b;
+};
+
+// f is NaN at point, inside a bracket whose ends are both defined.
+    template <class Value>
+    struct
+bracketed_newton_undefined_e
+    : std::domain_error
+{
+    explicit
+    bracketed_newton_undefined_e (Value const& at)
+        : std::domain_error {
+              "bracketed_newton: f is NaN inside the bracket"
+          }
+        , point { at }
+    {}
+        Value
+    point;
+};
+
+    namespace
+info::data
+{
+        struct
+    bracketed_newton_evaluations_t
+        : base_evaluations_t
+    {
+            bool
+        derivative_threw = false;
+            bool
+        no_sign_change = false;
+            bool
+        undefined = false;
+    };
+
+        template <
+              class Value
+            , class FunctionResult
+            , class DerivativeResult
+        >
+        struct
+    bracketed_newton_convergence_t
+        : base_t
+    {
+            bool
+        derivative_threw = false;
+            bool
+        no_sign_change = false;
+            bool
+        undefined = false;
+        // At each evaluation inside the bracket: the point, and the function
+        // and its derivative there (NaN where it isn't called).
+            std::vector <std::tuple <
+                  Value
+                , FunctionResult
+                , DerivativeResult
+            >>
+        convergence;
+    };
+
+        template <class... Ts>
+        struct
+    select <bracketed_newton_tag_t, tag::evaluations, Ts...>
+    {
+            using
+        type = bracketed_newton_evaluations_t;
+    };
+
+        template <
+              class FunctionResult
+            , class DerivativeResult
+            , class Value
+        >
+        struct
+    select <
+          bracketed_newton_tag_t
+        , tag::convergence
+        , FunctionResult
+        , DerivativeResult
+        , Value
+    >
+    {
+            using
+        type = bracketed_newton_convergence_t <
+              Value
+            , FunctionResult
+            , DerivativeResult
+        >;
+    };
+} // namespace info::data
+
+// The root, or with info, the root and the info. If f (a) or f (b) is zero,
+// that end is returned at once. An initial guess not strictly between a and b
+// is replaced by their midpoint.
+    template <
+          class Function
+        , class Derivative
+        , std::floating_point Value
+        , info_tag_t InfoTag = info::tag::none
+        , class FunctionResult
+              = detail::floating_point_result_t <Function, Value>
+        , class DerivativeResult
+              = detail::floating_point_result_t <Derivative, Value>
+    >
+    requires
+            std::invocable <Function&, Value const&>
+        and std::invocable <Derivative&, Value const&>
+        and std::floating_point <FunctionResult>
+        and std::floating_point <DerivativeResult>
+    auto
+bracketed_newton (
+      Function&&       function
+    , Derivative&&     derivative
+    , Value const&     initial_guess
+    , Value const&     a
+    , Value const&     b
+    , bracketed_newton_options_t <Value, FunctionResult> const& options = {}
+    ,   [[maybe_unused]]
+      info_t <InfoTag> info = info::none
+){
+        auto
+    outcome = detail::outcome_t <
+          InfoTag
+        , info::data::select_t <
+              bracketed_newton_tag_t
+            , InfoTag
+            , FunctionResult
+            , DerivativeResult
+            , Value
+          >
+    > {};
+        using std::fabs, std::isnan;
+    // Evaluates f at x into fx; with info, false if it threw.
+        auto
+    evaluate = [&] (Value const& x, FunctionResult& fx)
+    {
+        outcome.count ();
+        return outcome.attempt (
+              [&] { fx = function (x); }
+            , [] (auto& data) { data.function_threw = true; }
+        );
+    };
+        auto
+    fa = FunctionResult {};
+        auto
+    fb = FunctionResult {};
+    if (not evaluate (a, fa) or not evaluate (b, fb))
+    {
+        return outcome.result (b);
+    }
+    if (fa == 0)
+    {
+        return outcome.result (a);
+    }
+    if (fb == 0)
+    {
+        return outcome.result (b);
+    }
+    if (
+           (isnan (fa) and isnan (fb))
+        or (fa > 0 and fb > 0)
+        or (fa < 0 and fb < 0)
+    ){
+        outcome.fail (
+              [] (auto& data) { data.no_sign_change = true; }
+            , [&]
+              {
+                  return bracketed_newton_no_sign_change_e { a, b, fa, fb };
+              }
+        );
+        return outcome.result (b);
+    }
+    // The ends of the bracket where f is negative and positive, or NaN for
+    // one of them. A point where f is NaN replaces the end where f was NaN at
+    // the start, if any.
+        auto const
+    a_is_negative = fa < 0 or fb > 0;
+        auto
+    negative = a_is_negative ? a : b;
+        auto
+    f_negative = a_is_negative ? fa : fb;
+        auto
+    positive = a_is_negative ? b : a;
+        auto
+    f_positive = a_is_negative ? fb : fa;
+        auto const
+    undefined_end = isnan (f_negative) ? -1 : isnan (f_positive) ? 1 : 0;
+        auto const
+    strictly_inside = [&] (Value const& x)
+    {
+        return
+               (negative < x and x < positive)
+            or (positive < x and x < negative)
+        ;
+    };
+        auto const
+    inside = [&] (Value const& x)
+    {
+        return strictly_inside (x) or x == negative or x == positive;
+    };
+        auto
+    current = strictly_inside (initial_guess)
+        ? initial_guess
+        : std::midpoint (negative, positive);
+        auto
+    previous = std::numeric_limits <Value>::infinity ();
+        auto
+    last_step = fabs (positive - negative);
+        auto
+    step_before_last = last_step;
+        auto
+    last_was_newton = false;
+    for (int i = 0; i < options.maximum_iterations; ++i)
+    {
+            auto
+        f = FunctionResult {};
+        if (not evaluate (current, f))
+        {
+            return outcome.result (current);
+        }
+            auto
+        df = std::numeric_limits <DerivativeResult>::quiet_NaN ();
+        if (f == 0)
+        {
+            outcome.add_iteration (current, f, df);
+            return outcome.result (current);
+        }
+        if (isnan (f))
+        {
+            if (undefined_end == 0)
+            {
+                outcome.add_iteration (current, f, df);
+                outcome.fail (
+                      [] (auto& data) { data.undefined = true; }
+                    , [&]
+                      {
+                          return bracketed_newton_undefined_e { current };
+                      }
+                );
+                return outcome.result (current);
+            }
+            (undefined_end < 0 ? negative : positive) = current;
+            (undefined_end < 0 ? f_negative : f_positive) = f;
+        }
+        else
+        {
+            (f < 0 ? negative : positive) = current;
+            (f < 0 ? f_negative : f_positive) = f;
+            if (not outcome.attempt (
+                  [&] { df = derivative (current); }
+                , [] (auto& data) { data.derivative_threw = true; }
+            )){
+                return outcome.result (current);
+            }
+        }
+        outcome.add_iteration (current, f, df);
+            auto const
+        sign_change = not isnan (f_negative) and not isnan (f_positive);
+        // A Newton step, if f and its derivative are numbers. One shorter
+        // than half an ulp ends on current, an end of the bracket: the
+        // convergence test is called, but an end isn't evaluated again.
+            auto
+        next = current;
+        next -= f / df;
+            auto
+        newton_step =
+                inside (next)
+            and fabs (next - current) <= step_before_last / 2;
+        if (newton_step)
+        {
+            if (options.converged (
+                  next
+                , current
+                , last_was_newton
+                      ? previous
+                      : std::numeric_limits <Value>::infinity ()
+                , f
+            )){
+                if (sign_change)
+                {
+                    return outcome.result (next);
+                }
+                // Converged before the root is bracketed: bisect, towards
+                // where f has the other sign.
+                newton_step = false;
+            }
+            else
+            {
+                newton_step = strictly_inside (next);
+            }
+        }
+        if (not newton_step)
+        {
+            next = std::midpoint (negative, positive);
+            if (next == negative or next == positive)
+            {
+                // The ends are consecutive values.
+                if (sign_change)
+                {
+                    return outcome.result (
+                        fabs (f_negative) < fabs (f_positive)
+                            ? negative
+                            : positive
+                    );
+                }
+                outcome.fail (
+                      [] (auto& data) { data.no_sign_change = true; }
+                    , [&]
+                      {
+                          return bracketed_newton_no_sign_change_e {
+                                negative
+                              , positive
+                              , f_negative
+                              , f_positive
+                          };
+                      }
+                );
+                return outcome.result (current);
+            }
+        }
+        step_before_last = last_step;
+        last_step = fabs (next - current);
+        last_was_newton = newton_step;
+        previous = current;
+        current = next;
+    }
+    outcome.fail (
+          [] (auto&) {}
+        , [&]
+          {
+              return bracketed_newton_no_convergence_e {
+                    options.maximum_iterations
+                  , negative
+                  , positive
+              };
+          }
+    );
+    return outcome.result (current);
+}
+
+//------------------------------------------------------------------------------
 // Multidimensional Newton methods: the unknowns and the values of the function
 // are in a std::array <Value, Size>, the Jacobian matrix in a
 // std::array <std::array <Value, Size>, Size> (row i, column k: j[i][k]).
@@ -1439,6 +1889,24 @@ is_brent_options <brent_options_t <Value, FunctionResult>>
     template <class T>
     inline constexpr bool
 is_brent_options_v = is_brent_options <T>::value;
+
+    template <class T>
+    struct
+is_bracketed_newton_options
+    : std::false_type
+{};
+
+    template <class Value, class FunctionResult>
+    struct
+is_bracketed_newton_options <
+    bracketed_newton_options_t <Value, FunctionResult>
+>
+    : std::true_type
+{};
+
+    template <class T>
+    inline constexpr bool
+is_bracketed_newton_options_v = is_bracketed_newton_options <T>::value;
 
     template <class T>
     struct
