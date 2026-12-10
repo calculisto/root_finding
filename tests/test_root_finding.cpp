@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 #include "../include/calculisto/root_finding/root_finding.hpp"
+#include "test_tools.hpp"
     using namespace calculisto::root_finding;
 #include <algorithm>
 #include <bit>
@@ -35,11 +36,11 @@ StringMaker <Range>
                 result += ", ";
             }
                 using
-            element_type = std::remove_cvref_t <decltype (element)>;
-            if constexpr (std::ranges::range <element_type>)
+            element_t = std::remove_cvref_t <decltype (element)>;
+            if constexpr (std::ranges::range <element_t>)
             {
                 result
-                    += StringMaker <element_type>::convert (element).c_str ();
+                    += StringMaker <element_t>::convert (element).c_str ();
             }
             else
             {
@@ -59,6 +60,16 @@ f1 = [] (auto x) { return cos (x) - pow (x, 3.0); };
 df1 = [] (double x) { return -sin (x) - 3 * pow (x, 2.0); };
     auto const
 target1 = 0.8654740331016144466206859011862287477929;
+
+// The root of the multidimensional tests' mf and mf1, by Newton's method in
+// __float128. The rounding of their terms, about 820 at the root, through
+// the inverse of the Jacobian matrix, bounds the error of a root in double
+// to 2.2 ulps for the first component and 6.0 for the second.
+    auto const
+mf_root = std::array {
+      65.67176514794733594524889817993555
+    , 138.5684897426787109589480393478455
+};
 
     auto
 f2 = [] (auto x) { return cos (x) - x; };
@@ -574,26 +585,26 @@ TEST_CASE("Newton")
     {
             auto
         r = newton (f1, df1, 1.0);
-        CHECK(r == doctest::Approx { target1 });
+        CHECK(within_ulps (r, target1, 4));
 
             auto
         s = newton (f2, df2, 1.0);
-        CHECK(s == doctest::Approx { target2 });
+        CHECK(within_ulps (s, target2, 4));
     }
-    SUBCASE("newton, with custom convergence criterion")
+    SUBCASE("newton with custom convergence criterion")
     {
             auto
         r = newton (f1, df1, 1.0, { .converged = cvg1 });
-        CHECK(r == doctest::Approx { target1 });
+        CHECK(within_ulps (r, target1, 4));
     }
-    SUBCASE("newton, throws if zero derivative")
+    SUBCASE("newton throws if zero derivative")
     {
         CHECK_THROWS_AS(
               newton (f1, [] (auto) { return 0.0; }, 1.0)
             , newton_zero_derivative_e <double>
         );
     }
-    SUBCASE("newton, user function throws")
+    SUBCASE("newton user function throws")
     {
         CHECK_THROWS_AS(
               newton (f3, df3, 1.0)
@@ -604,14 +615,14 @@ TEST_CASE("Newton")
             , int
         );
     }
-    SUBCASE("newton, with options")
+    SUBCASE("newton with options")
     {
         CHECK_THROWS_AS(
               newton (f1, df1, 1.0, { .maximum_iterations = 1 })
             , newton_no_convergence_e <double>
         );
     }
-    SUBCASE("newton, with info (evaluation count)")
+    SUBCASE("newton with info (evaluation count)")
     {
             auto
         calls = 0;
@@ -627,7 +638,7 @@ TEST_CASE("Newton")
         CHECK(calls > 1);
         CHECK(info.evaluation_count == calls);
     }
-    SUBCASE("newton, with info (evaluation count) without convergence")
+    SUBCASE("newton with info (evaluation count) without convergence")
     {
             auto const
         [ result, info ] = newton (
@@ -641,7 +652,7 @@ TEST_CASE("Newton")
         CHECK(info.evaluation_count == 3);
     }
     // One entry per evaluation: the point, and f and its derivative there.
-    SUBCASE("newton, with info (convergence)")
+    SUBCASE("newton with info (convergence)")
     {
             auto const
         [ result, info ] = newton (
@@ -660,7 +671,7 @@ TEST_CASE("Newton")
             CHECK(df == df1 (x));
         }
     }
-    SUBCASE("newton, with info (convergence) and a zero derivative")
+    SUBCASE("newton with info (convergence) and a zero derivative")
     {
             auto const
         [ result, info ] = newton (
@@ -674,7 +685,7 @@ TEST_CASE("Newton")
         REQUIRE(info.convergence.size () == 1);
         CHECK(info.convergence.front () == std::tuple { 1.0, f1 (1.0), 0. });
     }
-    SUBCASE("newton, with info convergence does not throw no_convergence_e!")
+    SUBCASE("newton with info convergence does not throw no_convergence_e!")
     {
             auto const
         [ result, info ] = newton (
@@ -691,7 +702,7 @@ TEST_CASE("Newton")
             MESSAGE (v, ", ", f, ", ", df);
         }
     }
-    SUBCASE("In fact, with any info, never throw")
+    SUBCASE("In fact with any info never throw")
     {
             auto const
         [ result, info ] = newton (
@@ -705,7 +716,7 @@ TEST_CASE("Newton")
         CHECK(info.zero_derivative);
         CHECK(info.evaluation_count == 1);
     }
-    SUBCASE("newton, user function throws, with info")
+    SUBCASE("newton user function throws with info")
     {
             auto const
         [ result, info ] = newton (f3, df3, 1.0, {}, info::evaluations);
@@ -713,7 +724,7 @@ TEST_CASE("Newton")
         CHECK(info.function_threw);
         CHECK(info.evaluation_count == 1);
     }
-    SUBCASE("newton, user derivative throws, with info")
+    SUBCASE("newton user derivative throws with info")
     {
             auto const
         [ result, info ] = newton (f4, df4, 1.0, {}, info::evaluations);
@@ -807,7 +818,7 @@ TEST_CASE("Newton with automatic differentiation")
               }
             , 1.
         );
-        CHECK(x == doctest::Approx { target1 });
+        CHECK(within_ulps (x, target1, 4));
         CHECK(derivatives.size () > 1);
         CHECK(std::ranges::all_of (
               derivatives
@@ -822,40 +833,40 @@ TEST_CASE("Newton with automatic differentiation")
     {
             auto
         r = newton (f1, 1.0);
-        CHECK(r == doctest::Approx { target1 });
+        CHECK(within_ulps (r, target1, 4));
 
             auto
         s = newton (f2, 1.0);
-        CHECK(s == doctest::Approx { target2 });
+        CHECK(within_ulps (s, target2, 4));
     }
-    SUBCASE("newton, with custom convergence criterion")
+    SUBCASE("newton with custom convergence criterion")
     {
             auto
         r = newton (f1, 1.0, { .converged = cvg1 });
-        CHECK(r == doctest::Approx { target1 });
+        CHECK(within_ulps (r, target1, 4));
     }
-    SUBCASE("newton, throws if zero derivative")
+    SUBCASE("newton throws if zero derivative")
     {
         CHECK_THROWS_AS(
               newton (f1, [] (auto) { return 0.0; }, 1.0)
             , newton_zero_derivative_e <double>
         );
     }
-    SUBCASE("newton, user function throws")
+    SUBCASE("newton user function throws")
     {
         CHECK_THROWS_AS(
               newton (f3, 1.0)
             , int
         );
     }
-    SUBCASE("newton, with options")
+    SUBCASE("newton with options")
     {
         CHECK_THROWS_AS(
               newton (f1, 1.0, { .maximum_iterations = 1 })
             , newton_no_convergence_e <double>
         );
     }
-    SUBCASE("newton, with info (evaluation count)")
+    SUBCASE("newton with info (evaluation count)")
     {
             auto
         calls = 0;
@@ -870,7 +881,7 @@ TEST_CASE("Newton with automatic differentiation")
         CHECK(calls > 1);
         CHECK(info.evaluation_count == calls);
     }
-    SUBCASE("newton, with info (evaluation count) without convergence")
+    SUBCASE("newton with info (evaluation count) without convergence")
     {
             auto const
         [ result, info ] = newton (
@@ -883,7 +894,7 @@ TEST_CASE("Newton with automatic differentiation")
         CHECK(info.evaluation_count == 3);
     }
     // One entry per evaluation: the point, and f and its derivative there.
-    SUBCASE("newton, with info (convergence)")
+    SUBCASE("newton with info (convergence)")
     {
             auto const
         [ result, info ] = newton (
@@ -905,7 +916,7 @@ TEST_CASE("Newton with automatic differentiation")
             CHECK(df == f_df.differentials[0]);
         }
     }
-    SUBCASE("newton, with info convergence does not throw no_convergence_e!")
+    SUBCASE("newton with info convergence does not throw no_convergence_e!")
     {
             auto const
         [ result, info ] = newton (
@@ -921,7 +932,7 @@ TEST_CASE("Newton with automatic differentiation")
             MESSAGE (v, ", ", f, ", ", df);
         }
     }
-    SUBCASE("newton, user function throws, with info")
+    SUBCASE("newton user function throws with info")
     {
             auto const
         [ result, info ] = newton (f3, 1.0, {}, info::evaluations);
@@ -1281,6 +1292,29 @@ TEST_CASE("Brent")
     }
 }
 // -----------------------------------------------------------------------------
+// A custom convergence test of the multidimensional methods: a relative
+// change of at most 1e-6. Newton's method converging quadratically, it stops
+// one step before the default test.
+    bool
+custom_cvg (
+      std::array <double, 2> const& current
+    , std::array <double, 2> const& previous
+    , std::array <double, 2> const& /* before_previous */
+    , std::array <double, 2> const& result
+){
+        auto const
+    change = std::hypot (
+          previous[0] - current[0]
+        , previous[1] - current[1]
+    );
+        auto const
+    relative_change = change / std::hypot (current[0], current[1]);
+    return
+           relative_change < 1e-6
+        or (result[0] == 0 and result[1] == 0)
+    ;
+}
+
 TEST_CASE("Multidimensional Newton with automatic differentiation")
 {
     // As in one dimension, the rounding of f made the iterates cycle, and the
@@ -1353,29 +1387,34 @@ TEST_CASE("Multidimensional Newton with automatic differentiation")
         x0 = std::array { 100., 100. };
             auto
         r = newton <2> (mf, x0);
-        CHECK(r[0] == doctest::Approx { 65.67176514794734 }.epsilon (1e-14));
-        CHECK(r[1] == doctest::Approx { 138.56848974267868 }.epsilon (1e-14));
+        CHECK(within_ulps (r[0], mf_root[0], 4));
+        CHECK(within_ulps (r[1], mf_root[1], 8));
             auto const
         y0 = std::array { -10., -5. };
             auto
         s = newton <2> (mg, y0);
-        CHECK(s[0] == doctest::Approx { 1 }.epsilon (1e-14));
-        CHECK(s[1] == doctest::Approx { 1 }.epsilon (1e-14));
+        CHECK(within_ulps (s[0], 1., 4));
+        CHECK(within_ulps (s[1], 1., 4));
     }
-    SUBCASE("newton, with custom convergence criterion")
+    SUBCASE("newton with custom convergence criterion")
     {
             auto
-        r = newton (f1, 1.0, { .converged = cvg1 });
-        CHECK(r == doctest::Approx { target1 });
+        r = newton <2> (
+              mf
+            , std::array { 100., 100. }
+            , { .converged = custom_cvg }
+        );
+        CHECK(within_ulps (r[0], mf_root[0], 4));
+        CHECK(within_ulps (r[1], mf_root[1], 8));
     }
-    SUBCASE("newton, with info (evaluation count)")
+    SUBCASE("newton with info (evaluation count)")
     {
             auto
         calls = 0;
             auto const
         [ result, info ] = newton (
-              [&] (auto x) { ++calls; return f1 (x); }
-            , 1.0
+              [&] (auto const& x) { ++calls; return mf (x); }
+            , std::array { 100., 100. }
             , { /*default options*/ }
             , info::evaluations
         );
@@ -1388,7 +1427,7 @@ TEST_CASE("Multidimensional Newton with automatic differentiation")
     // instead of 7 for mf1). The bounds are the counts measured with gcc and
     // clang on x86-64; the count may vary with the rounding (e.g. with FMA
     // contraction), hence a bound rather than an equality.
-    SUBCASE("newton, evaluation count")
+    SUBCASE("newton evaluation count")
     {
             auto const
         x0 = std::array { 100., 100. };
@@ -1403,16 +1442,16 @@ TEST_CASE("Multidimensional Newton with automatic differentiation")
         CHECK(info_s.converged);
         CHECK(info_s.evaluation_count <= 3);
     }
-    SUBCASE("newton, with the size deduced")
+    SUBCASE("newton with the size deduced")
     {
             auto
         r = newton (mf, std::array { 100., 100. });
-        CHECK(r[0] == doctest::Approx { 65.67176514794734 }.epsilon (1e-14));
-        CHECK(r[1] == doctest::Approx { 138.56848974267868 }.epsilon (1e-14));
+        CHECK(within_ulps (r[0], mf_root[0], 4));
+        CHECK(within_ulps (r[1], mf_root[1], 8));
     }
     // Linear systems, whose solution Newton's method finds in one step, with
     // dyadic values for which every operation is exact.
-    SUBCASE("newton, linear system with a zero pivot")
+    SUBCASE("newton linear system with a zero pivot")
     {
         // A zero in the top left corner: requires pivoting.
             auto
@@ -1432,7 +1471,7 @@ TEST_CASE("Multidimensional Newton with automatic differentiation")
         CHECK(info.converged);
         CHECK(info.evaluation_count == 2);
     }
-    SUBCASE("newton, linear system with a tiny pivot")
+    SUBCASE("newton linear system with a tiny pivot")
     {
         // Without choosing the largest pivot, the first step gives
         // x[0] = 0 instead of 1.
@@ -1452,7 +1491,7 @@ TEST_CASE("Multidimensional Newton with automatic differentiation")
         CHECK(info.converged);
         CHECK(info.evaluation_count == 2);
     }
-    SUBCASE("newton, singular jacobian")
+    SUBCASE("newton singular jacobian")
     {
             auto
         f = [] <class T> (std::array <T, 2> const& x)
@@ -1654,47 +1693,28 @@ TEST_CASE("Multidimensional Newton with jacobian")
     {
             auto
         r = newton <2> (mf1, mj1, x0);
-        CHECK(r[0] == doctest::Approx { 65.67176514794734 }.epsilon (1e-14));
-        CHECK(r[1] == doctest::Approx { 138.56848974267868 }.epsilon (1e-14));
+        CHECK(within_ulps (r[0], mf_root[0], 4));
+        CHECK(within_ulps (r[1], mf_root[1], 8));
             auto const
         y0 = std::array { -10., -5. };
             auto
         s = newton <2> (mf2, mj2, y0);
-        CHECK(s[0] == doctest::Approx { 1 }.epsilon (1e-14));
-        CHECK(s[1] == doctest::Approx { 1 }.epsilon (1e-14));
+        CHECK(within_ulps (s[0], 1., 4));
+        CHECK(within_ulps (s[1], 1., 4));
     }
-        auto
-    custom_cvg = [] (
-          std::array <double, 2> const& current
-        , std::array <double, 2> const& previous
-        , std::array <double, 2> const&
-        , std::array <double, 2> const& result
-    ){
-            auto const
-        change = std::hypot (
-              previous[0] - current[0]
-            , previous[1] - current[1]
-        );
-            auto const
-        relative_change = change / std::hypot (current[0], current[1]);
-        return
-               relative_change < 1e-6
-            or (result[0] == 0 and result[1] == 0)
-        ;
-    };
-    SUBCASE("newton, with custom convergence criterion")
+    SUBCASE("newton with custom convergence criterion")
     {
             auto
         r = newton <2> (mf1, mj1, x0, { .converged = custom_cvg });
-        CHECK(r[0] == doctest::Approx { 65.67176514794734 });
-        CHECK(r[1] == doctest::Approx { 138.56848974267868 });
+        CHECK(within_ulps (r[0], mf_root[0], 4));
+        CHECK(within_ulps (r[1], mf_root[1], 8));
     }
     // Newton's method converges quadratically near the root: a wrong
     // derivative makes it slower (e.g. a wrong Jacobian took 14 evaluations
     // instead of 7 for mf1). The bounds are the counts measured with gcc and
     // clang on x86-64; the count may vary with the rounding (e.g. with FMA
     // contraction), hence a bound rather than an equality.
-    SUBCASE("newton, evaluation count")
+    SUBCASE("newton evaluation count")
     {
             auto const
         [ r, info_r ] = newton (mf1, mj1, x0, {}, info::evaluations);
@@ -1707,16 +1727,16 @@ TEST_CASE("Multidimensional Newton with jacobian")
         CHECK(info_s.converged);
         CHECK(info_s.evaluation_count <= 3);
     }
-    SUBCASE("newton, with the size deduced")
+    SUBCASE("newton with the size deduced")
     {
             auto
         r = newton (mf1, mj1, x0);
-        CHECK(r[0] == doctest::Approx { 65.67176514794734 }.epsilon (1e-14));
-        CHECK(r[1] == doctest::Approx { 138.56848974267868 }.epsilon (1e-14));
+        CHECK(within_ulps (r[0], mf_root[0], 4));
+        CHECK(within_ulps (r[1], mf_root[1], 8));
     }
     // Linear systems, whose solution Newton's method finds in one step, with
     // dyadic values for which every operation is exact.
-    SUBCASE("newton, linear system with a zero pivot")
+    SUBCASE("newton linear system with a zero pivot")
     {
         // A zero in the top left corner: requires pivoting.
             auto
@@ -1745,7 +1765,7 @@ TEST_CASE("Multidimensional Newton with jacobian")
         CHECK(info.converged);
         CHECK(info.evaluation_count == 2);
     }
-    SUBCASE("newton, linear system with a tiny pivot")
+    SUBCASE("newton linear system with a tiny pivot")
     {
         // Without choosing the largest pivot, the first step gives
         // x[0] = 0 instead of 1.
@@ -1770,7 +1790,7 @@ TEST_CASE("Multidimensional Newton with jacobian")
         CHECK(info.converged);
         CHECK(info.evaluation_count == 2);
     }
-    SUBCASE("newton, singular jacobian")
+    SUBCASE("newton singular jacobian")
     {
             auto
         f = [] (std::array <double, 2> const& x)
